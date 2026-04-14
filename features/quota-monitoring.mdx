@@ -1,0 +1,116 @@
+---
+title: "Codex quota monitoring and auto-inspection"
+description: "AutoTeam polls Codex quota for every active account on a configurable schedule. When enough accounts fall below threshold, rotation triggers automatically."
+---
+
+AutoTeam includes a background inspection loop that periodically checks the Codex quota for every active account. When the number of accounts below the configured quota threshold reaches a minimum count, the loop automatically kicks off a full rotation cycle without any manual intervention. This means your proxy layer stays populated even when you are not watching.
+
+## How quota checking works
+
+Quota is measured as a percentage of the **5-hour primary Codex window** remaining. AutoTeam reads the `access_token` from each account's local auth file and queries the Codex API directly. The API returns both the current usage percentage (`primary_pct`) and the Unix timestamp at which the window resets (`primary_resets_at`). A weekly quota field is also returned but rotation decisions are based on the primary window.
+
+If a token returns HTTP 401, AutoTeam automatically attempts to obtain a new `access_token` using the stored `refresh_token`. If the refresh succeeds, the check continues. If it fails, the engine falls back to the `last_quota` snapshot saved from the most recent successful check.
+
+The remaining quota shown in the dashboard and the value used for rotation decisions is computed as:
+
+```
+remaining_pct = 100 − primary_pct
+```
+
+An account is considered low when `remaining_pct < AUTO_CHECK_THRESHOLD`.
+
+## Auto-inspection configuration
+
+Three environment variables control the inspection loop. All three can also be changed at runtime from the web dashboard Settings page without restarting the server.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AUTO_CHECK_THRESHOLD` | `10` | Quota percentage below which an account is considered low. |
+| `AUTO_CHECK_INTERVAL` | `300` | Seconds between inspection runs. |
+| `AUTO_CHECK_MIN_LOW` | `2` | Minimum number of low-quota accounts required to trigger rotation. |
+
+<Info>
+  Changes made through the Settings page apply immediately to the running inspection loop. The loop picks up the new values at the start of its next iteration without needing a restart.
+</Info>
+
+### How the threshold maps to rotation decisions
+
+The threshold is evaluated at two points in the AutoTeam lifecycle:
+
+1. **During `check`** — Each active account's remaining quota is compared to the threshold. Accounts below it are immediately marked `exhausted`.
+
+2. **During the auto-inspection loop** — Low accounts are collected across a single scan. If the count of low accounts reaches `AUTO_CHECK_MIN_LOW`, AutoTeam marks them `exhausted` and triggers a full `rotate` cycle.
+
+Using `AUTO_CHECK_MIN_LOW > 1` prevents a single flaky quota read from causing unnecessary churn. Set it to `1` if you want rotation to trigger as soon as any single account runs low.
+
+<Tip>
+  **Recommended threshold settings by team size:**
+  - **3–5 seats:** `threshold=10`, `min_low=1` — rotate as soon as one account is nearly exhausted, since the pool is small.
+  - **6–10 seats:** `threshold=15`, `min_low=2` — tolerate one low account before acting.
+  - **10+ seats:** `threshold=20`, `min_low=3` — reduce noise from normal quota fluctuation across a large pool.
+</Tip>
+
+## Real-time quota display in the web dashboard
+
+The dashboard's account table shows live quota data for each `active` account. On every page refresh, AutoTeam queries the Codex endpoint for all active accounts and returns the results alongside the account list. The display shows:
+
+- **5h remaining** — how much of the primary 5-hour window is left
+- **Weekly remaining** — how much of the weekly quota is left
+- **5h reset** — local time when the primary window resets
+- **Weekly reset** — local time when the weekly window resets
+
+Values update on each manual refresh. During active rotation, the dashboard auto-polls every 10 seconds.
+
+## Manual quota check
+
+You can trigger an immediate quota check outside of the scheduled loop using either the CLI or the API.
+
+<CodeGroup>
+
+```bash CLI
+uv run autoteam check
+```
+
+```bash API
+curl -X POST http://localhost:8787/api/tasks/check \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+</CodeGroup>
+
+Both methods run the check asynchronously and return immediately. The CLI prints results to stdout as each account is checked. The API returns a task object with a `task_id` you can poll for completion:
+
+```bash
+# Poll task status
+curl http://localhost:8787/api/tasks/{task_id} \
+  -H "Authorization: Bearer YOUR_API_KEY"
+```
+
+A completed check task returns the list of accounts that were marked `exhausted` during the run:
+
+```json
+{
+  "status": "completed",
+  "result": {
+    "exhausted": ["user@example.com"]
+  }
+}
+```
+
+<Note>
+  Running `check` does not trigger rotation by itself. It updates account statuses in `accounts.json` and marks exhausted accounts. To act on those results, run `rotate` afterward, or rely on the auto-inspection loop to detect and handle them.
+</Note>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Quota check always returns 'auth_error'">
+    The stored `access_token` has expired and the `refresh_token` is invalid or missing. Re-run Codex login for the affected account from the dashboard (Dashboard page → account row → Login) or via `uv run autoteam check`, which will attempt a full re-login via browser for accounts with auth errors.
+  </Accordion>
+  <Accordion title="Auto-rotation never triggers despite low quota">
+    Check that `AUTO_CHECK_MIN_LOW` is not set higher than your total active account count. If you have 3 active accounts and `min_low=5`, the threshold can never be reached. Lower `min_low` from the Settings page or `.env`.
+  </Accordion>
+  <Accordion title="Rotation triggers too frequently">
+    Increase `AUTO_CHECK_INTERVAL` to reduce how often the loop runs, and raise `AUTO_CHECK_MIN_LOW` so that individual low accounts do not immediately trigger a cycle. These settings are adjustable live from the web Settings page.
+  </Accordion>
+</AccordionGroup>

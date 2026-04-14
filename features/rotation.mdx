@@ -1,0 +1,95 @@
+---
+title: "How AutoTeam smart account rotation works"
+description: "AutoTeam's rotation engine checks Codex quotas, removes exhausted accounts, recycles standby accounts, and creates new ones to keep your team at capacity."
+---
+
+AutoTeam's rotation engine is designed to keep your ChatGPT Team workspace at a target membership size with minimal manual intervention. Rather than blindly creating new accounts when a slot opens, the engine first checks whether any standby accounts have recovered quota since they were removed — and only creates brand-new accounts when no reusable ones remain. Each rotation cycle concludes by pushing all active Codex auth files to CLIProxyAPI so your proxy layer stays in sync.
+
+## Rotation flow
+
+The full rotation sequence runs whenever you call `rotate`, either from the CLI or via the web dashboard. Each numbered step below maps directly to the log output you will see during a run.
+
+<Steps>
+  <Step title="Sync team membership">
+    AutoTeam calls the ChatGPT internal API to fetch the actual list of workspace members and compares it against the local `accounts.json`. Accounts found in the team but missing locally are added automatically; accounts recorded as `active` locally but absent from the team are demoted to `standby`.
+  </Step>
+  <Step title="Check all active account quotas">
+    Every account with status `active` and a valid auth file is checked against the Codex quota API. The check uses the stored `access_token`; if that token returns a 401, AutoTeam attempts a silent refresh using the `refresh_token` before giving up. The result — remaining percentage and reset timestamps — is saved as `last_quota` on each account.
+  </Step>
+  <Step title="Remove exhausted accounts">
+    Any account whose 5-hour primary quota has fallen below the configured threshold is marked `exhausted` and removed from the team via the ChatGPT API. Its local status is immediately updated to `standby` so it becomes a candidate for future recycling.
+  </Step>
+  <Step title="Recycle standby accounts with recovered quota">
+    AutoTeam iterates through `standby` accounts, sorted with quota-recovered accounts first. Before restoring each one, it re-queries the Codex quota endpoint to confirm recovery. Accounts whose `quota_resets_at` timestamp has not yet passed are skipped. Eligible accounts are logged back into the workspace and have their Codex token refreshed.
+  </Step>
+  <Step title="Create new accounts if needed">
+    If recycled standby accounts are not enough to reach the target seat count, AutoTeam creates the remaining slots by registering brand-new ChatGPT accounts via CloudMail temporary email addresses, completing the full signup flow, and obtaining fresh Codex credentials.
+  </Step>
+  <Step title="Sync auth files to CPA">
+    At the end of every rotation cycle (regardless of how many changes were made), all auth files belonging to `active` accounts are uploaded to CLIProxyAPI. Any files in CPA that belong to locally-managed accounts that are no longer `active` are deleted. This ensures the proxy layer always reflects the current live set of accounts.
+  </Step>
+</Steps>
+
+## Account state machine
+
+Every account in `accounts.json` carries a `status` field that moves through the following states:
+
+| Status | Description |
+|--------|-------------|
+| `active` | Currently in the ChatGPT Team workspace with quota above the threshold. Auth file is valid and synced to CPA. |
+| `exhausted` | Still in the team but quota has dropped below threshold. Scheduled for removal on the next rotation cycle. |
+| `standby` | Removed from the team. Retained in the local pool and eligible for recycling once quota recovers. |
+| `pending` | Account has been invited or created but registration is not yet confirmed. Cleaned up automatically if the invite is never accepted. |
+
+```
+active ──(quota < threshold)──► exhausted ──(removed from team)──► standby
+  ▲                                                                     │
+  └──────────────(quota recovered, re-login confirmed)─────────────────┘
+```
+
+<Note>
+  An account in `standby` is never deleted from the local pool automatically. It remains available for recycling indefinitely — even across multiple rotation cycles — as long as the Codex quota eventually recovers.
+</Note>
+
+## Setting the target size
+
+The `rotate` command accepts an optional integer argument `N` that sets the target number of active team members. The default is 5.
+
+<CodeGroup>
+
+```bash CLI
+uv run autoteam rotate        # target = 5 (default)
+uv run autoteam rotate 10     # target = 10
+```
+
+```bash API
+curl -X POST http://localhost:8787/api/tasks/rotate \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"target": 10}'
+```
+
+</CodeGroup>
+
+The engine computes vacancies as `target − current_member_count`. If the team is already at or above the target, no new accounts are added. If it exceeds the target, the lowest-quota active accounts are removed first until the count matches.
+
+## How standby recycling works
+
+Before promoting a standby account back to `active`, AutoTeam evaluates two data sources to determine whether quota has recovered:
+
+1. **Live quota check** — If the account still has a valid auth file, the engine calls the Codex quota endpoint directly. A response showing remaining quota above the threshold confirms recovery.
+
+2. **`last_quota` + `quota_resets_at` fallback** — When the auth token has expired and cannot be refreshed, AutoTeam falls back to the cached `last_quota` snapshot recorded the last time quota was successfully queried. If `primary_resets_at` from that snapshot has passed, the engine treats the quota as recovered and proceeds with re-login.
+
+If neither check confirms recovery, the account is skipped for this cycle and remains in `standby`.
+
+## New accounts vs recycled accounts
+
+AutoTeam always prefers recycling over creation. A new account is only registered when all of the following are true:
+
+- There are not enough `standby` accounts to fill the current vacancies.
+- All remaining `standby` accounts have quota that has not yet recovered (i.e., `quota_resets_at` is in the future and `last_quota` still shows exhaustion).
+
+<Tip>
+  For smaller teams (3–5 seats), you will rarely need new account creation after the initial setup. The 5-hour Codex quota window means accounts typically cycle back into `standby → active` rotation within a few hours.
+</Tip>

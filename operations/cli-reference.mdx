@@ -1,0 +1,339 @@
+---
+title: "Complete AutoTeam CLI command and argument reference"
+description: "Complete reference for all AutoTeam CLI commands: rotate, status, check, add, fill, cleanup, sync, admin-login, main-codex-sync, and api."
+---
+
+AutoTeam exposes all of its management functionality through a single CLI entry point. Every command is invoked with `uv run autoteam <command>`, optionally followed by arguments or flags. On first run, any command (except `api`) will launch an interactive setup wizard if required configuration is missing, so you can complete initial configuration before the command executes.
+
+<Note>
+Only one Playwright browser operation can run at a time. Attempting to run two Playwright-based commands concurrently will result in a conflict. Use the web panel's task queue for serialized operations.
+</Note>
+
+<Warning>
+**macOS only:** If you see `playwright._impl._errors.Error: It looks like you are using Playwright Sync API inside the asyncio loop`, set the following environment variable before running any command:
+
+```bash
+export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+```
+</Warning>
+
+---
+
+## `api`
+
+Start the web panel and HTTP API server.
+
+**Synopsis**
+
+```bash
+uv run autoteam api [--host HOST] [--port PORT]
+```
+
+**Description**
+
+Launches the FastAPI backend together with the Vue 3 frontend. After starting, open `http://localhost:8787` in your browser to access the dashboard, team member list, task runner, live log viewer, and settings pages.
+
+The `api` command skips the interactive setup wizard at startup; configuration is handled through the Settings page in the web panel instead.
+
+**Options**
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--host` | `0.0.0.0` | Address to bind the server to |
+| `--port` | `8787` | TCP port to listen on |
+
+**Example**
+
+```bash
+# Start with defaults (all interfaces, port 8787)
+uv run autoteam api
+
+# Listen only on localhost, custom port
+uv run autoteam api --host 127.0.0.1 --port 9000
+```
+
+---
+
+## `rotate`
+
+Run a full smart rotation cycle.
+
+**Synopsis**
+
+```bash
+uv run autoteam rotate [N]
+```
+
+**Description**
+
+The primary day-to-day command. Performs a complete five-step rotation to keep the ChatGPT Team workspace filled with `N` quota-healthy accounts:
+
+<Steps>
+  <Step title="Sync Team state">
+    Reconciles the local account database with the live Team member list.
+  </Step>
+  <Step title="Check quotas">
+    Queries the Codex quota API for every active account. Accounts below the configured threshold are marked `exhausted`.
+  </Step>
+  <Step title="Remove exhausted accounts">
+    Removes all `exhausted` accounts from the Team and moves them to `standby`.
+  </Step>
+  <Step title="Fill vacancies from standby">
+    Iterates `standby` accounts whose quota has recovered and re-activates them. Accounts whose reset timer has not elapsed are skipped.
+  </Step>
+  <Step title="Create new accounts">
+    Only if standby accounts cannot fill the remaining slots, new accounts are registered automatically.
+  </Step>
+</Steps>
+
+After all steps complete, auth files for all active accounts are synced to CLIProxyAPI (CPA).
+
+**Arguments**
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `N` | `5` | Target number of active Team members to maintain |
+
+**Example**
+
+```bash
+# Rotate, targeting the default of 5 active members
+uv run autoteam rotate
+
+# Rotate, targeting 8 active members
+uv run autoteam rotate 8
+```
+
+---
+
+## `status`
+
+Display a live account status table.
+
+**Synopsis**
+
+```bash
+uv run autoteam status
+```
+
+**Description**
+
+Syncs the local database against the live Team member list, then queries the Codex quota API for every `active` account that has an auth file. Renders a rich table in the terminal showing each account's email, status badge, 5-hour quota remaining, weekly quota remaining, and reset timestamps.
+
+A summary line below the table shows totals for active, standby, and exhausted accounts.
+
+**Example**
+
+```bash
+uv run autoteam status
+```
+
+<Tip>
+The status command makes live quota API calls. If you only need a quick offline view, the web panel dashboard displays the last cached quota snapshot without any API calls.
+</Tip>
+
+---
+
+## `check`
+
+Check Codex quota for all active accounts.
+
+**Synopsis**
+
+```bash
+uv run autoteam check
+```
+
+**Description**
+
+Inspects the Codex quota for every `active` account. For accounts whose access token has expired, the command automatically attempts a token refresh using the stored refresh token before re-querying. Accounts that cannot be refreshed are re-authenticated via a Playwright browser session.
+
+Accounts found to be below the configured quota threshold are marked `exhausted`. Accounts that fail authentication entirely are moved to `standby`.
+
+`check` is called automatically as step 2 of `rotate`, but can also be run standalone for diagnostics.
+
+**Example**
+
+```bash
+uv run autoteam check
+```
+
+---
+
+## `add`
+
+Add a single new account.
+
+**Synopsis**
+
+```bash
+uv run autoteam add
+```
+
+**Description**
+
+Manually triggers the account creation flow once: creates a temporary CloudMail address, registers a new ChatGPT account, completes the Codex OAuth flow to obtain credentials, and syncs the new auth file to CPA. Prefer `rotate` for ongoing management; use `add` when you need to top up a specific slot outside the normal rotation cycle.
+
+**Example**
+
+```bash
+uv run autoteam add
+```
+
+---
+
+## `fill`
+
+Fill the Team to a target headcount.
+
+**Synopsis**
+
+```bash
+uv run autoteam fill [N]
+```
+
+**Description**
+
+Checks the current live Team member count and adds accounts until the target `N` is reached. Unlike `rotate`, `fill` does not check or remove existing members first — it only adds. Standby accounts whose quota has recovered are reused before creating new ones. Syncs auth files to CPA on completion.
+
+**Arguments**
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `N` | `5` | Target number of Team members |
+
+**Example**
+
+```bash
+# Fill to 5 members (default)
+uv run autoteam fill
+
+# Fill to 10 members
+uv run autoteam fill 10
+```
+
+---
+
+## `cleanup`
+
+Remove excess Team members.
+
+**Synopsis**
+
+```bash
+uv run autoteam cleanup [N]
+```
+
+**Description**
+
+Removes locally managed accounts from the Team until the total headcount is at or below `N`. Only accounts tracked in the local `accounts.json` are eligible for removal — externally added members are never touched. Exhausted accounts are prioritized for removal, followed by the oldest accounts. Pending invitations for locally managed accounts are also cancelled. Syncs auth files to CPA on completion.
+
+If `N` is omitted, the default retention target is the number of external members plus 2.
+
+**Arguments**
+
+| Argument | Default | Description |
+|----------|---------|-------------|
+| `N` | external members + 2 | Maximum number of seats to retain |
+
+**Example**
+
+```bash
+# Keep exactly 5 seats
+uv run autoteam cleanup 5
+
+# Keep 3 seats
+uv run autoteam cleanup 3
+```
+
+---
+
+## `sync`
+
+Sync auth files to CLIProxyAPI.
+
+**Synopsis**
+
+```bash
+uv run autoteam sync
+```
+
+**Description**
+
+Uploads the Codex credential files for all `active` accounts to the configured CLIProxyAPI (CPA) endpoint, overwriting any previously uploaded files. Only active accounts are synced; standby and exhausted accounts are excluded. This command is called automatically at the end of `rotate`, `fill`, `cleanup`, and `add`, but can be run manually if you need to force a sync.
+
+**Example**
+
+```bash
+uv run autoteam sync
+```
+
+---
+
+## `admin-login`
+
+Authenticate the admin account interactively.
+
+**Synopsis**
+
+```bash
+uv run autoteam admin-login [--email EMAIL]
+```
+
+**Description**
+
+Launches an interactive login flow for the ChatGPT Team admin account and saves the session token to `state.json`. The command steps through whatever authentication challenges are presented — password, email verification code, or workspace selection — prompting you at each stage. The saved session is required for all Team management API calls.
+
+If `--email` is not provided, the command prompts for it at runtime.
+
+**Options**
+
+| Option | Description |
+|--------|-------------|
+| `--email EMAIL` | Admin account email address; prompted interactively if omitted |
+
+**Example**
+
+<CodeGroup>
+
+```bash Provide email as flag
+uv run autoteam admin-login --email admin@example.com
+```
+
+```bash Prompt for email interactively
+uv run autoteam admin-login
+# 管理员邮箱: admin@example.com
+# 管理员密码（留空取消）: ••••••••
+```
+
+</CodeGroup>
+
+<Note>
+After a successful login, verify the result by checking that `state.json` contains a valid UUID `account_id` and the correct `workspace_name`.
+</Note>
+
+---
+
+## `main-codex-sync`
+
+Sync the main admin Codex credentials to CPA.
+
+**Synopsis**
+
+```bash
+uv run autoteam main-codex-sync
+```
+
+**Description**
+
+Performs the Codex OAuth flow for the admin account (the account used by `admin-login`) and uploads the resulting credential file to CPA. This is separate from the regular per-member auth file sync done by `sync` — it publishes the admin account's own Codex token. Requires a valid admin session in `state.json`; run `admin-login` first if the session is missing.
+
+**Example**
+
+```bash
+# Ensure admin session exists first
+uv run autoteam admin-login --email admin@example.com
+
+# Then sync admin Codex credentials
+uv run autoteam main-codex-sync
+```

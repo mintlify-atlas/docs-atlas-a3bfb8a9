@@ -1,0 +1,325 @@
+---
+title: "Troubleshooting common AutoTeam operational issues"
+description: "Solutions for common AutoTeam problems: Playwright install failures, Codex OAuth errors, rotation issues, Docker problems, and web panel errors."
+---
+
+This page covers the most frequently encountered problems when running AutoTeam, organized by the area of the stack where the issue originates. Each section describes the symptom, explains what causes it, and provides concrete steps to resolve it. For issues not covered here, check the terminal output and Docker logs first — most errors include enough context to identify the root cause directly.
+
+<AccordionGroup>
+
+  <Accordion title="Installation">
+
+    ### Playwright install failure
+
+    **Symptom:** Running `uv run autoteam rotate` (or any Playwright-based command) fails immediately with an error about a missing browser or browser binary.
+
+    **Cause:** The Playwright browser binaries were not downloaded during setup, or the system-level dependencies for Chromium are absent.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Install the Chromium browser binary">
+        ```bash
+        uv run playwright install chromium
+        ```
+      </Step>
+      <Step title="Install system-level dependencies (Linux)">
+        ```bash
+        uv run playwright install-deps chromium
+        ```
+      </Step>
+      <Step title="Verify the installation">
+        ```bash
+        uv run playwright --version
+        ```
+      </Step>
+    </Steps>
+
+    ---
+
+    ### macOS async error with Playwright Sync API
+
+    **Symptom:** Commands fail on macOS with:
+
+    ```
+    playwright._impl._errors.Error: It looks like you are using Playwright Sync API inside the asyncio loop.
+    ```
+
+    **Cause:** macOS's fork safety restrictions conflict with how Playwright's synchronous API starts subprocesses inside an asyncio event loop.
+
+    **Fix:** Set the `OBJC_DISABLE_INITIALIZE_FORK_SAFETY` environment variable before running any AutoTeam command:
+
+    <Warning>
+      This variable must be exported in the same shell session before invoking `uv run autoteam`. Setting it inside `.env` has no effect.
+    </Warning>
+
+    ```bash
+    export OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES
+    uv run autoteam rotate
+    ```
+
+    To make this permanent, add the export line to your shell profile (`~/.zshrc` or `~/.bash_profile`).
+
+  </Accordion>
+
+  <Accordion title="Login / Codex OAuth">
+
+    ### "No authorization code" during Codex OAuth
+
+    **Symptom:** The Codex login flow opens a browser, reaches the OAuth redirect, but then fails with a message indicating no authorization code was received.
+
+    **Cause:** Three common causes:
+
+    1. **IP flagged** — The VPS or server IP is blocked by OpenAI or Cloudflare. Headless browser requests from data-center IPs are routinely rejected.
+    2. **Cloudflare challenge** — The Chromium build is outdated or detected as a bot, triggering an interactive challenge that the automation cannot pass.
+    3. **Workspace selection failed** — The page structure changed and the workspace selector could not find the Team entry.
+
+    **Fix:**
+
+    <Note>
+      AutoTeam saves a screenshot at each step of the Codex OAuth flow. Inspect `screenshots/codex_04_*.png` to see exactly where the browser stopped. The filenames are numbered to match the OAuth flow steps.
+    </Note>
+
+    - Switch to a residential proxy for outbound connections. Data-center IPs have a high block rate.
+    - Update Chromium: `uv run playwright install chromium`
+    - Inspect the screenshots saved to `screenshots/codex_04_*.png` to see where the flow stopped. The screenshot filenames correspond to numbered steps in the OAuth flow.
+
+    ---
+
+    ### Plan shows "free" instead of "team" after login
+
+    **Symptom:** Codex authentication completes, but quota checks return a "free" plan result, indicating the account is not recognized as a Team member.
+
+    **Cause:** The `workspace_name` or `account_id` stored in `state.json` is incorrect. The Codex API uses the `account_id` (a UUID) to scope requests; if it is wrong or empty, the API returns data for the default free workspace.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Inspect state.json">
+        ```bash
+        cat state.json | python -m json.tool
+        ```
+      </Step>
+      <Step title="Verify the fields">
+        Confirm that `account_id` is a valid UUID (format: `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`) and that `workspace_name` matches the exact name of your ChatGPT Team workspace.
+      </Step>
+      <Step title="Re-run admin login if the values are wrong">
+        ```bash
+        uv run autoteam admin-login --email admin@example.com
+        ```
+      </Step>
+    </Steps>
+
+    ---
+
+    ### Verification code never arrives / keeps failing
+
+    **Symptom:** The registration or login flow times out waiting for a six-digit email verification code, or old codes are repeatedly picked up.
+
+    **Cause:** The CloudMail integration is misconfigured, the domain name is wrong, or there is network latency causing old codes to arrive instead of fresh ones.
+
+    **Fix:**
+
+    - Log in to CloudMail manually and confirm you can see incoming emails for the address being registered.
+    - Check that `CLOUDMAIL_DOMAIN` in your `.env` file exactly matches the domain suffix of the temporary email addresses CloudMail creates (e.g., `@example.mail`).
+    - AutoTeam automatically skips codes from old emails and waits for a fresh one. If the wait exceeds the configured `MAIL_TIMEOUT` (default 180 seconds), extend it:
+      ```bash
+      export MAIL_TIMEOUT=300
+      uv run autoteam rotate
+      ```
+
+  </Accordion>
+
+  <Accordion title="Rotation">
+
+    ### `rotate` does not fill empty slots
+
+    **Symptom:** Running `uv run autoteam rotate` completes without error, but the Team still has fewer members than the target.
+
+    **Cause:** The most common cause is `get_team_member_count` returning `-1`, which means the Team member API call failed. AutoTeam falls back to the local active account count in this case; if the fallback count already meets the target, no new accounts are added.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Confirm the admin session is valid">
+        Check that `state.json` exists and contains a session token:
+        ```bash
+        cat state.json | python -m json.tool
+        ```
+        If the session is missing or expired, re-authenticate:
+        ```bash
+        uv run autoteam admin-login --email admin@example.com
+        ```
+      </Step>
+      <Step title="Confirm account_id is a valid UUID">
+        The `account_id` field in `state.json` must be a UUID. A placeholder or empty string will cause every API call to fail silently.
+      </Step>
+      <Step title="Re-run rotate with verbose logging">
+        Look for `[4/5] API 返回成员数: -1` in the output. If present, the issue is confirmed to be an API authentication failure rather than a logic problem.
+      </Step>
+    </Steps>
+
+    ---
+
+    ### Standby accounts keep being recycled but quota is insufficient
+
+    **Symptom:** The rotation loop repeatedly reactivates the same standby accounts, but they are removed again immediately in the next cycle because their quota is still exhausted.
+
+    **Cause:** When a standby account's access token is invalid (`auth_error`), AutoTeam consults the last known quota snapshot (`last_quota`) and the `quota_resets_at` timestamp to decide whether the quota has recovered. If the 5-hour reset window has not elapsed, the account is treated as exhausted. However, if `last_quota` is absent and `quota_resets_at` has already passed, the account is assumed recovered and reactivated — only to be found exhausted again on the next real quota check.
+
+    **Fix:**
+
+    This situation resolves itself once the reset timer has genuinely elapsed. To force a clean state:
+
+    ```bash
+    # Remove excess members and let the next rotate rebuild from scratch
+    uv run autoteam cleanup 5
+    uv run autoteam rotate
+    ```
+
+    ---
+
+    ### Team is over the seat limit but members are not being removed
+
+    **Symptom:** The Team has more members than the configured target, but `rotate` does not trim the excess.
+
+    **Fix:** `rotate` removes excess members automatically, but you can also trigger cleanup manually:
+
+    ```bash
+    uv run autoteam cleanup 5
+    ```
+
+  </Accordion>
+
+  <Accordion title="Docker">
+
+    ### Container keeps restarting
+
+    **Symptom:** After `docker compose up -d`, the container enters a restart loop and never reaches a healthy state.
+
+    **Cause:** Almost always a missing or invalid configuration in `data/.env`.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Inspect the container logs">
+        ```bash
+        docker compose logs
+        ```
+        Look for lines referencing missing environment variables or connection failures.
+      </Step>
+      <Step title="Edit the environment file">
+        ```bash
+        nano data/.env
+        ```
+        Fill in all required values. Use `.env.example` as a reference for the expected keys.
+      </Step>
+      <Step title="Restart the container">
+        ```bash
+        docker compose restart
+        ```
+      </Step>
+    </Steps>
+
+    ---
+
+    ### `data/` directory has no write permission
+
+    **Symptom:** The container starts but writes fail with permission denied errors for the `data/` directory.
+
+    **Cause:** The container entrypoint runs `chmod -R 777 /app/data` automatically, but this may not take effect if the host directory was created with restrictive permissions before the container started.
+
+    **Fix:**
+
+    ```bash
+    sudo chmod -R 777 data/
+    docker compose restart
+    ```
+
+    ---
+
+    ### Configuration is lost after rebuilding the container
+
+    **Symptom:** After running `docker compose up --build` or `docker compose down && docker compose up`, the `data/.env` file and account data are gone.
+
+    **Cause:** The `data/` directory is not mounted as a volume in `docker-compose.yml`.
+
+    **Fix:** Ensure your `docker-compose.yml` includes the volume mount:
+
+    ```yaml
+    volumes:
+      - ./data:/app/data
+    ```
+
+    Without this mount, all files written inside the container are stored in the ephemeral container layer and are deleted when the container is removed.
+
+  </Accordion>
+
+  <Accordion title="Web panel">
+
+    ### Page shows "JSON parse error"
+
+    **Symptom:** The web panel displays a "JSON parse error" message when loading a page or performing an action.
+
+    **Cause:** The backend returned a non-JSON response, typically an HTTP 500 error page or an unhandled exception traceback.
+
+    **Fix:**
+
+    <Steps>
+      <Step title="Check backend logs">
+        <CodeGroup>
+
+        ```bash Docker deployment
+        docker compose logs
+        ```
+
+        ```bash Direct run (check the terminal running api)
+        uv run autoteam api
+        # Scroll up in the same terminal to see the traceback
+        ```
+
+        </CodeGroup>
+      </Step>
+      <Step title="Identify the failing endpoint">
+        Open your browser's developer tools (F12), go to the Network tab, and reproduce the error. The failing request will be highlighted in red and show the raw response body.
+      </Step>
+      <Step title="Fix the underlying error">
+        Address the root cause shown in the logs (e.g., missing configuration, expired session) and reload the page.
+      </Step>
+    </Steps>
+
+    ---
+
+    ### All operation buttons are disabled
+
+    **Symptom:** Buttons on the Operations page (rotate, check, fill, etc.) are all grayed out and unclickable.
+
+    **Cause:** The web panel requires a valid admin session before any operation can be triggered. Until the admin account is authenticated, all action buttons remain disabled as a safety guard.
+
+    **Fix:**
+
+    Navigate to the **Settings** page in the web panel and complete the admin login there, or run the CLI command:
+
+    ```bash
+    uv run autoteam admin-login --email admin@example.com
+    ```
+
+    Once the session is saved, reload the Operations page — the buttons will become active.
+
+    ---
+
+    ### Data does not update after page refresh
+
+    **Symptom:** After performing an operation (e.g., rotate), refreshing the browser shows stale account data.
+
+    **Cause:** The dashboard caches data and does not automatically poll for updates after background operations complete.
+
+    **Fix:** Click the **Refresh Data** button at the bottom of the sidebar to manually trigger a data reload from the backend.
+
+    <Tip>
+      If you need live updates, use the **Logs** page in the web panel — it streams output in real time and reflects operation results as they happen.
+    </Tip>
+
+  </Accordion>
+
+</AccordionGroup>

@@ -1,0 +1,101 @@
+---
+title: "AutoTeam environment variable configuration reference"
+description: "Complete reference for all AutoTeam environment variables: CloudMail credentials, CPA endpoint, API key, and auto-inspection thresholds."
+---
+
+AutoTeam reads configuration from a `.env` file in the project root. On first run, the setup wizard starts automatically and prompts you for required values interactively. You can also populate the file manually, or update values later through the web dashboard's Settings page.
+
+To create your `.env` from the provided template:
+
+```bash
+cp .env.example data/.env
+```
+
+## Variables
+
+### CloudMail
+
+These four variables configure AutoTeam's connection to CloudMail, which is used to provision and manage temporary email addresses for team member invitations.
+
+<ParamField path="CLOUDMAIL_BASE_URL" type="string" required>
+  The base URL of your CloudMail API, for example `https://mail.example.com/api`. No trailing slash.
+</ParamField>
+
+<ParamField path="CLOUDMAIL_EMAIL" type="string" required>
+  The email address used to authenticate with CloudMail.
+</ParamField>
+
+<ParamField path="CLOUDMAIL_PASSWORD" type="string" required>
+  The password for the CloudMail account above.
+</ParamField>
+
+<ParamField path="CLOUDMAIL_DOMAIN" type="string" required>
+  The domain used when creating temporary email addresses. Must include the leading `@`, for example `@example.com`.
+</ParamField>
+
+### CLIProxyAPI (CPA)
+
+CPA is the proxy service that holds and rotates Codex authentication files. AutoTeam pushes auth files to CPA and queries it during auto-inspection.
+
+<ParamField path="CPA_URL" type="string" default="http://127.0.0.1:8317">
+  The base URL of your CLIProxyAPI instance. The default assumes CPA is running locally on port 8317.
+</ParamField>
+
+<ParamField path="CPA_KEY" type="string" required>
+  The management API key for your CPA instance. AutoTeam uses this key to list, upload, and delete authentication files.
+</ParamField>
+
+### Email polling
+
+These variables control how long AutoTeam waits for verification codes to arrive in CloudMail inboxes during registration and login flows.
+
+<ParamField path="EMAIL_POLL_INTERVAL" type="integer" default="3">
+  Seconds between each poll of the CloudMail inbox when waiting for a verification code. Lower values reduce registration latency; increase this if CloudMail rate-limits frequent requests.
+</ParamField>
+
+<ParamField path="EMAIL_POLL_TIMEOUT" type="integer" default="300">
+  Maximum seconds to wait for a verification code email before giving up. The environment variable `MAIL_TIMEOUT` (set in the shell, not in `.env`) overrides this for a single session.
+</ParamField>
+
+### API authentication
+
+<ParamField path="API_KEY" type="string">
+  The key used to authenticate requests to AutoTeam's web dashboard and REST API. If left empty, AutoTeam generates a random key on first startup and writes it back to `.env`. Set an explicit value if you want a stable, known key.
+</ParamField>
+
+<Note>
+  If `API_KEY` is not set and you are running in a non-interactive environment (such as Docker without a TTY), the auto-generated key is written to `.env` but not printed to stdout. Check the file after startup to retrieve it.
+</Note>
+
+### Auto-inspection
+
+These variables control how AutoTeam periodically checks Codex quota levels across pooled accounts and decides when to trigger rotation.
+
+<ParamField path="AUTO_CHECK_INTERVAL" type="integer" default="300">
+  How often (in seconds) AutoTeam runs a quota inspection pass across all pooled accounts. Default is 300 seconds (5 minutes). This setting takes effect in API server mode only.
+</ParamField>
+
+<ParamField path="AUTO_CHECK_THRESHOLD" type="integer" default="10">
+  The quota percentage below which an account is considered "low". Accounts whose remaining quota falls below this threshold are candidates for rotation. Default is `10` (10%). Can also be changed from the web dashboard without restarting.
+</ParamField>
+
+<ParamField path="AUTO_CHECK_MIN_LOW" type="integer" default="2">
+  The minimum number of accounts that must be below `AUTO_CHECK_THRESHOLD` before a rotation is triggered. This prevents unnecessary rotations when only a single account runs low. Default is `2`.
+</ParamField>
+
+## Startup connectivity validation
+
+Every time AutoTeam starts, it validates that CloudMail and CPA are reachable before accepting any commands. The checks run in order:
+
+1. **CloudMail** — logs in, creates a temporary test mailbox, then deletes it
+2. **CPA** — fetches the current list of authentication files
+
+If either check fails, AutoTeam prints a specific error message identifying which step failed and exits. Correct the relevant variables in `.env` and restart.
+
+<Warning>
+  AutoTeam will refuse to start if connectivity validation fails. Running without a reachable CloudMail or CPA instance is not supported.
+</Warning>
+
+## Web UI configuration
+
+All auto-inspection variables (`AUTO_CHECK_THRESHOLD`, `AUTO_CHECK_INTERVAL`, `AUTO_CHECK_MIN_LOW`) can be updated live from the Settings page in the web dashboard. Changes take effect immediately without restarting the server. The dashboard writes updated values back to `.env` automatically.

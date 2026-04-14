@@ -1,0 +1,142 @@
+---
+title: "Using the AutoTeam web management dashboard"
+description: "The AutoTeam web dashboard provides account monitoring, one-click rotations, task history, real-time log streaming, and admin settings from any device."
+---
+
+The AutoTeam web dashboard is a Vue 3 single-page application served directly by the FastAPI backend. It gives you a visual interface for everything the CLI can do: monitoring account quota at a glance, triggering rotations with one click, watching task progress in real time, and adjusting inspection settings without editing `.env`. The dashboard is accessible at `http://localhost:8787` once the API server is running.
+
+```bash
+uv run autoteam api
+# Dashboard available at http://localhost:8787
+```
+
+## Dashboard pages
+
+| Page | Icon | Description |
+|------|------|-------------|
+| Dashboard | Chart | Account summary with live quota, per-account actions (login, kick, delete, sync) |
+| Team Members | Users | Full ChatGPT workspace member list including external members and pending invites |
+| Operations & Tasks | Lightning | One-click operation buttons and scrollable task history |
+| Logs | List | Real-time log viewer with level filtering |
+| Settings | Gear | Admin login flow, main account Codex sync, and auto-inspection configuration |
+
+## Authentication
+
+If `API_KEY` is set in your `.env`, the dashboard shows a login screen before displaying any data. Enter your API key in the password field and press Enter or click **Login**.
+
+<Steps>
+  <Step title="Open the dashboard">
+    Navigate to `http://localhost:8787` in your browser.
+  </Step>
+  <Step title="Enter your API key">
+    Type your `API_KEY` value into the password input and press **Login**. The key is stored in the browser session and sent as a `Bearer` token on every subsequent request.
+  </Step>
+  <Step title="Access the main dashboard">
+    Once authenticated, the full dashboard loads automatically. Refreshing the page preserves your session.
+  </Step>
+</Steps>
+
+<Tip>
+  Find your `API_KEY` in the `.env` file at the root of your AutoTeam directory. If you used Docker, it is in `data/.env`. If you do not see one, AutoTeam generated it automatically on first start and printed it to the console — check the startup logs, or open `.env` directly.
+</Tip>
+
+## Dashboard page
+
+The Dashboard page is the default landing page. It shows a summary row at the top (active / standby / exhausted / pending counts) and a table of all accounts with their current status and cached quota data.
+
+Per-account actions available from the table:
+
+- **Login** — Re-run the Codex OAuth flow for a single account to refresh its auth file.
+- **Kick** — Remove the account from the ChatGPT team immediately, setting it to `standby`.
+- **Delete** — Permanently remove the account from the local pool and all associated resources.
+- **Sync** — Push the account's current auth file to CLIProxyAPI without running a full rotation.
+
+## Team Members page
+
+The Team Members page queries the ChatGPT workspace API directly to show the live member list as OpenAI sees it, including any members not managed by AutoTeam and any pending invitations. Each row indicates whether the member is also tracked in the local AutoTeam pool.
+
+<Note>
+  This page requires a completed admin login. If you have not yet logged in as the team admin, the page will show a prompt to complete that step in Settings.
+</Note>
+
+## Operations & Tasks page
+
+The Operations page provides one-click buttons for all major AutoTeam operations, plus a scrollable history of every task that has run since the server started.
+
+### Available operations
+
+<CardGroup cols={2}>
+  <Card title="Smart Rotate" icon="arrows-rotate">
+    Runs a full rotation cycle: quota check, remove exhausted accounts, recycle standby accounts, create new accounts if needed, sync to CPA.
+  </Card>
+  <Card title="Check Quota" icon="magnifying-glass">
+    Checks the Codex quota for all active accounts and updates their status. Does not trigger rotation.
+  </Card>
+  <Card title="Fill" icon="user-plus">
+    Adds new accounts until the team reaches the target size, without removing any existing accounts first.
+  </Card>
+  <Card title="Cleanup" icon="broom">
+    Removes excess team members if the current count exceeds the target size.
+  </Card>
+  <Card title="Sync" icon="cloud-arrow-up">
+    Pushes all active account auth files to CLIProxyAPI immediately, without running a rotation.
+  </Card>
+</CardGroup>
+
+### Task lifecycle
+
+Every operation creates a background task. The API returns HTTP **202 Accepted** immediately with a task object:
+
+```json
+{
+  "task_id": "a3f9b2c1d4e5",
+  "command": "rotate",
+  "status": "pending",
+  "created_at": 1713100000.0
+}
+```
+
+If a task is already running when you press a button, the API returns HTTP **409 Conflict** with details about the currently running task. Only one Playwright operation can run at a time.
+
+The dashboard polls task status every 10 seconds while a task is in progress, and slows down to every 10 minutes once all tasks complete.
+
+### Task history
+
+The task history panel lists the most recent 50 tasks with their status (`pending`, `running`, `completed`, `failed`), duration, and any error messages. Tasks persist in memory only — they reset when the server restarts.
+
+## Logs page
+
+The Logs page streams the last 500 log entries from the server's in-memory buffer. The view updates automatically, letting you watch rotation and registration steps in real time without needing a terminal.
+
+Log entries include a timestamp, severity level (`INFO`, `WARNING`, `ERROR`), and the message text. You can use the browser's built-in find function to search the visible log output.
+
+The underlying endpoint is `GET /api/logs?limit=100&since={timestamp}`, which the dashboard polls to append only new entries since the last fetch.
+
+## Settings page
+
+The Settings page covers two administrative areas:
+
+**Admin login** — Complete the ChatGPT workspace owner login here. The flow is interactive: enter your email, then submit your password or one-time code as prompted. Once completed, the workspace ID and name are shown. This step is required before running any operation that interacts with the team API.
+
+**Auto-inspection configuration** — Adjust the three inspection parameters (`interval`, `threshold`, `min_low`) and save them. Changes take effect immediately without a server restart.
+
+## Mobile support
+
+The dashboard layout is responsive and tested on mobile browsers. The sidebar collapses into a bottom navigation bar on small screens, and all form inputs and tables reflow to single-column layouts. All operations are fully accessible from a phone.
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Dashboard shows 'API Key invalid' after entering the correct key">
+    The `API_KEY` may have changed since you last logged in (for example, if you regenerated it in `.env`). Clear the browser's local storage for `localhost:8787` and re-enter the current key from your `.env` file.
+  </Accordion>
+  <Accordion title="Team Members page is empty or shows an error">
+    The admin login has not been completed or the saved session has expired. Go to Settings and complete the admin login flow again.
+  </Accordion>
+  <Accordion title="Operations button shows 409 even though nothing seems to be running">
+    A previous Playwright operation may have crashed without releasing the internal lock. Restart the API server with `uv run autoteam api` to reset the lock state.
+  </Accordion>
+  <Accordion title="Log viewer stops updating">
+    The dashboard polls logs every few seconds only while the page is in focus. Switch to the Logs page and leave it open to keep the stream active.
+  </Accordion>
+</AccordionGroup>

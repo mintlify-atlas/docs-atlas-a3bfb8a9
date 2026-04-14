@@ -1,0 +1,111 @@
+---
+title: "Sync your main admin account Codex credentials to CPA"
+description: "Use main-codex-sync to push your admin account's Codex login state to CLIProxyAPI. Separate from the rotation pool — for permanent main-account access."
+---
+
+`main-codex-sync` authenticates your ChatGPT Team admin account with Codex via OAuth and pushes the resulting credentials to CLIProxyAPI (CPA). This is distinct from the account rotation pool: while pooled accounts are cycled when quotas run low, the main account credential is stored separately under `codex-main-*.json` and is always available for direct access. Use this flow once after admin login, and re-run it whenever the main account's Codex token needs refreshing.
+
+## Prerequisites
+
+<Note>
+  You must complete [admin login](/configuration/admin-login) before running `main-codex-sync`. The sync flow uses the session token saved in `state.json` to authenticate through the Codex OAuth flow without requiring you to re-enter credentials.
+</Note>
+
+## How to trigger
+
+<Tabs>
+  <Tab title="CLI">
+    Run the command from the project root:
+
+    ```bash
+    uv run autoteam main-codex-sync
+    ```
+
+    <Steps>
+      <Step title="AutoTeam loads the saved admin session">
+        The command reads `state.json` and injects the session token as browser cookies to bypass the ChatGPT login page.
+      </Step>
+      <Step title="OAuth flow completes">
+        AutoTeam opens a Playwright browser, navigates to the Codex OAuth authorization URL, handles any workspace selection or consent prompts automatically, and captures the authorization code from the redirect callback.
+      </Step>
+      <Step title="Tokens are exchanged">
+        The authorization code is exchanged for an `id_token`, `access_token`, and `refresh_token` at the OpenAI token endpoint.
+      </Step>
+      <Step title="Auth file is saved and pushed to CPA">
+        AutoTeam writes `auths/codex-main-{account_id}.json` and uploads it to CPA. Any previous `codex-main-*.json` file is removed before writing the new one.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="Web dashboard">
+    <Steps>
+      <Step title="Open the Settings page">
+        Navigate to Settings in the web dashboard sidebar.
+      </Step>
+      <Step title="Click 'Sync main Codex'">
+        Locate the Codex sync section and click the button to start the sync flow.
+      </Step>
+      <Step title="Complete any interactive steps">
+        If a password or verification code is required, the dashboard will prompt you inline.
+      </Step>
+      <Step title="Confirm success">
+        The dashboard shows the synced email, plan type, and auth file path once the push to CPA succeeds.
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## Output file
+
+A successful sync writes a single file to the `auths/` directory in the project root:
+
+```
+auths/codex-main-{account_id}.json
+```
+
+The file is set to `0600` permissions (owner read/write only).
+
+### Auth file schema
+
+```json
+{
+  "type": "codex",
+  "id_token": "eyJ...",
+  "access_token": "eyJ...",
+  "refresh_token": "rt_...",
+  "account_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  "email": "admin@example.com",
+  "expired": "2026-04-20T10:00:00Z",
+  "last_refresh": "2026-04-10T10:00:00Z"
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `type` | string | Always `"codex"` — identifies this as a Codex auth file for CPA |
+| `id_token` | string | JWT identity token from the OpenAI token endpoint |
+| `access_token` | string | Bearer token used to authenticate Codex API requests |
+| `refresh_token` | string | Long-lived token used to obtain a new `access_token` when it expires |
+| `account_id` | string | The ChatGPT workspace account UUID |
+| `email` | string | The admin account's email address |
+| `expired` | string | ISO 8601 UTC timestamp when the `access_token` expires |
+| `last_refresh` | string | ISO 8601 UTC timestamp of when this file was last written |
+
+## Main account vs. rotation pool
+
+<Info>
+  The main account credential is **not** added to the rotation pool. Pooled accounts are cycled automatically when quotas run low; the main account is kept as a stable, always-available credential for direct Codex access via CPA. If you want to add accounts to the rotation pool, use the standard account registration flow instead.
+</Info>
+
+## Troubleshooting
+
+<Accordion title="The sync fails with 'missing admin session'">
+  Run `uv run autoteam admin-login` first to save a valid session token to `state.json`. The sync command cannot proceed without it.
+</Accordion>
+
+<Accordion title="The OAuth flow lands on a login page instead of the consent screen">
+  This means the saved session token has expired or been invalidated. Re-run admin login, then retry `main-codex-sync`.
+</Accordion>
+
+<Accordion title="CPA upload succeeds but the file doesn't appear in CPA">
+  Verify that `CPA_URL` and `CPA_KEY` in `.env` are correct and that the CPA service is running. Check the CPA logs for upload errors. You can also re-run the sync command — it will overwrite the existing `codex-main-*.json` file and re-upload.
+</Accordion>

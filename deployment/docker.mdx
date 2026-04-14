@@ -1,0 +1,209 @@
+---
+title: "Deploy AutoTeam with Docker Compose on any Linux host"
+description: "Run AutoTeam in a Docker container using docker compose. Covers data persistence, environment config, and common Docker troubleshooting."
+---
+
+Docker is the fastest way to get AutoTeam running on a server without managing Python environments or system dependencies. The official image bundles Python, Playwright with Chromium, and Xvfb so the browser can run headlessly. All state — accounts, auth files, and configuration — is stored in a `data/` directory on the host and mounted into the container, so you can rebuild or update the container without losing any data.
+
+## Deploy with Docker Compose
+
+<Steps>
+  <Step title="Clone the repository">
+    ```bash
+    git clone https://github.com/cnitlrt/AutoTeam.git
+    cd AutoTeam
+    ```
+  </Step>
+
+  <Step title="Create the data directory">
+    The `data/` directory holds all persistent state. Create it before starting the container so Docker does not create it with root ownership.
+
+    ```bash
+    mkdir -p data
+    ```
+  </Step>
+
+  <Step title="Configure the environment">
+    Choose one of two configuration approaches:
+
+    <Tabs>
+      <Tab title="Pre-edit .env (recommended)">
+        Copy the example file and fill in your values before starting the container. The container reads this file on startup and does not show the setup wizard.
+
+        ```bash
+        cp .env.example data/.env
+        nano data/.env
+        ```
+
+        Fill in each field:
+
+        ```bash
+        # CloudMail
+        CLOUDMAIL_BASE_URL=https://your-cloudmail.com/api
+        CLOUDMAIL_EMAIL=admin@your-domain.com
+        CLOUDMAIL_PASSWORD=your_password
+        CLOUDMAIL_DOMAIN=@your-domain.com
+
+        # CPA (CLIProxyAPI)
+        CPA_URL=http://127.0.0.1:8317
+        CPA_KEY=your_cpa_secret_key
+
+        # API auth key (leave blank to disable auth)
+        API_KEY=your_api_key
+
+        # Email polling
+        EMAIL_POLL_INTERVAL=3
+        EMAIL_POLL_TIMEOUT=300
+
+        # Auto-inspection (API mode only)
+        AUTO_CHECK_INTERVAL=300
+        AUTO_CHECK_THRESHOLD=10
+        AUTO_CHECK_MIN_LOW=2
+        ```
+      </Tab>
+      <Tab title="Web UI config">
+        Skip the `.env` step and start the container directly. When AutoTeam detects no configuration it shows a setup wizard at `http://your-server:8787`. Fill in your credentials in the browser; the values are saved to `data/.env` automatically and connectivity is verified before saving.
+
+        No pre-start file editing required.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Start the container">
+    ```bash
+    docker compose up -d
+    ```
+
+    The `docker-compose.yml` used by AutoTeam:
+
+    ```yaml
+    services:
+      autoteam:
+        build: .
+        ports:
+          - "8787:8787"
+        volumes:
+          - ./data:/app/data
+        restart: unless-stopped
+    ```
+
+    The container builds from the local `Dockerfile` on first run. Subsequent starts reuse the cached image.
+  </Step>
+
+  <Step title="Verify the deployment">
+    Check that the container started and is writing logs:
+
+    ```bash
+    docker compose logs -f
+    ```
+
+    Open `http://your-server:8787` in a browser. If you pre-configured `.env`, you will see the dashboard login prompt. If you skipped configuration, you will see the setup wizard.
+  </Step>
+
+  <Step title="Log in as admin and rotate">
+    After configuration, log in your ChatGPT Team admin account from the **Settings** page in the web dashboard, then trigger the first rotation from **Operations & Tasks**. See the [quickstart guide](/quickstart) for the full admin login and rotation walkthrough — the steps are identical whether you run directly or via Docker.
+  </Step>
+</Steps>
+
+## Data persistence
+
+All persistent data lives in the `data/` directory on the host, mounted to `/app/data` inside the container. Rebuilding or updating the container does not affect this data.
+
+| Path | Contents |
+|------|----------|
+| `data/.env` | All configuration values |
+| `data/accounts.json` | Account pool state and metadata |
+| `data/state.json` | Admin login session |
+| `data/auths/` | Codex authentication files synced to CLIProxyAPI |
+| `data/screenshots/` | Debug screenshots captured during browser automation |
+
+<Note>
+The container runs as root. The entrypoint runs `chmod -R 777 /app/data` on startup so the host user can always read and write files in the `data/` directory regardless of UID mismatch.
+</Note>
+
+## Manual build
+
+If you want to build and run the image without Compose — for example to add custom flags or run in a different orchestration environment:
+
+```bash
+docker build -t autoteam .
+docker run -d \
+  -p 8787:8787 \
+  -v $(pwd)/data:/app/data \
+  autoteam
+```
+
+## Managing the container
+
+```bash
+docker compose up -d       # Start (or restart after config change)
+docker compose down        # Stop and remove the container
+docker compose logs -f     # Stream live logs
+docker compose restart     # Restart without rebuilding
+docker compose pull        # Pull updated image (if using a registry)
+```
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Container keeps restarting">
+    The `restart: unless-stopped` policy means a crash loop will keep retrying. Check the logs to find the root cause:
+
+    ```bash
+    docker compose logs
+    ```
+
+    Common causes:
+    - Missing or incomplete `data/.env` — required fields left blank
+    - CloudMail or CLIProxyAPI connectivity check failed — verify the URLs and keys are reachable from the container's network
+    - Port 8787 already in use on the host — change the left side of the port mapping in `docker-compose.yml` (e.g. `"8788:8787"`)
+  </Accordion>
+
+  <Accordion title="Permission denied on the data directory">
+    The entrypoint automatically sets `chmod -R 777 /app/data` at startup. If you still see permission errors, check that the `data/` directory exists on the host before starting the container:
+
+    ```bash
+    mkdir -p data
+    docker compose up -d
+    ```
+
+    Avoid creating `data/` as root before running Docker — this can cause the directory to be owned by root with restrictive permissions.
+  </Accordion>
+
+  <Accordion title="Configuration lost after container rebuild">
+    Configuration is only lost if the `volumes` mount is missing or points to a different path. Verify that `docker-compose.yml` contains:
+
+    ```yaml
+    volumes:
+      - ./data:/app/data
+    ```
+
+    If you ran `docker compose down -v`, the named volumes were deleted. The bind mount (`./data`) is not deleted by `-v`, but a volume named `data` would be. Check that you are using a bind mount path (starting with `./`) and not a Docker named volume.
+  </Accordion>
+
+  <Accordion title="Web dashboard not reachable">
+    1. Confirm the container is running: `docker compose ps`
+    2. Check that port 8787 is not blocked by a firewall on the host
+    3. If the server is behind a reverse proxy or NAT, ensure port 8787 is forwarded or the proxy is configured to forward requests to `localhost:8787`
+    4. Check logs for startup errors: `docker compose logs`
+  </Accordion>
+
+  <Accordion title="Browser automation fails inside the container">
+    AutoTeam uses Playwright with Chromium and Xvfb for headless browser automation. If you see Playwright errors in the logs:
+
+    - The official image bundles all required dependencies. If you built a custom image, ensure `xvfb` and Chromium are installed.
+    - VPS IPs flagged by Cloudflare may cause registration failures. Consider using a residential proxy.
+    - OpenAI verification codes expire quickly. High network latency between the container and OpenAI servers can cause timeouts — use a server geographically close to OpenAI's infrastructure.
+  </Accordion>
+</AccordionGroup>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Full walkthrough of admin login, first rotation, and auto-inspection setup.
+  </Card>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Understand the account state machine and system architecture.
+  </Card>
+</CardGroup>

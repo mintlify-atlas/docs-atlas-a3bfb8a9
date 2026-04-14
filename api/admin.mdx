@@ -1,0 +1,286 @@
+---
+title: "Admin login and Codex sync API endpoints"
+description: "Step-by-step API endpoints for admin account login and main-account Codex sync: start, submit password or OTP, select workspace, cancel."
+---
+
+Admin login and main-account Codex sync are interactive multi-step flows driven by a live browser session. Each step must be called in sequence; calling a step out of order returns `409 Conflict`. AutoTeam holds the Playwright lock for the entire duration of a flow — no background tasks can run while either of these flows is active.
+
+<Tip>
+The web dashboard at `http://localhost:8787` provides a guided UI for both flows. Use the API endpoints directly only when integrating with external automation.
+</Tip>
+
+---
+
+## Admin login flow
+
+The admin account is the ChatGPT Team owner. AutoTeam needs a valid admin session to add or remove team members. The login flow progresses through up to four steps depending on whether a password and/or OTP are required.
+
+### GET /api/admin/status
+
+Returns the current admin session state without triggering any browser action.
+
+```bash
+curl http://localhost:8787/api/admin/status \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "logged_in": true,
+  "email": "admin@example.com",
+  "login_step": null,
+  "login_in_progress": false,
+  "workspace_options": []
+}
+```
+
+<ResponseField name="logged_in" type="boolean">Whether a valid admin session is stored.</ResponseField>
+<ResponseField name="login_step" type="string">Current waiting step, or `null` when no login is in progress. Values: `password_required`, `code_required`, `workspace_required`.</ResponseField>
+<ResponseField name="login_in_progress" type="boolean">Whether a login browser session is open.</ResponseField>
+<ResponseField name="workspace_options" type="object[]">Available workspace options when `login_step` is `workspace_required`.</ResponseField>
+
+---
+
+### POST /api/admin/login/start
+
+Opens a browser and begins the admin login sequence. If a login is already in progress it is cancelled before starting a new one.
+
+**Request body**
+
+<ParamField body="email" type="string" required>
+  Admin account email address.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/admin/login/start \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "admin@example.com"}'
+```
+
+**Response** — next required step
+
+```json
+{
+  "status": "password_required",
+  "admin": { "...": "..." }
+}
+```
+
+Possible `status` values: `password_required`, `code_required`, `workspace_required`, `completed`.
+
+Returns `409` if a Playwright task is already running.
+
+---
+
+### POST /api/admin/login/password
+
+Submits the admin password. Only valid when `login_step` is `password_required`.
+
+**Request body**
+
+<ParamField body="password" type="string" required>
+  Admin account password.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/admin/login/password \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "your-password"}'
+```
+
+**Response** — next required step or completion
+
+```json
+{ "status": "code_required", "admin": { "...": "..." } }
+```
+
+---
+
+### POST /api/admin/login/code
+
+Submits the one-time password (OTP). Only valid when `login_step` is `code_required`.
+
+**Request body**
+
+<ParamField body="code" type="string" required>
+  Six-digit OTP from your authenticator app or email.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/admin/login/code \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "123456"}'
+```
+
+---
+
+### POST /api/admin/login/workspace
+
+Selects the target workspace when multiple are available. Only valid when `login_step` is `workspace_required`. Retrieve available options from `GET /api/admin/status`.
+
+**Request body**
+
+<ParamField body="option_id" type="string" required>
+  Zero-based index of the workspace to select, as a string (e.g. `"0"`, `"1"`).
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/admin/login/workspace \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"option_id": "0"}'
+```
+
+---
+
+### POST /api/admin/login/cancel
+
+Cancels an in-progress login flow, closes the browser, and releases the Playwright lock.
+
+```bash
+curl -X POST http://localhost:8787/api/admin/login/cancel \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{ "message": "admin login cancelled", "admin": { "...": "..." } }
+```
+
+---
+
+### POST /api/admin/logout
+
+Clears the stored admin session token. If a login flow is in progress it is cancelled first.
+
+```bash
+curl -X POST http://localhost:8787/api/admin/logout \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{ "message": "admin session cleared", "admin": { "...": "..." } }
+```
+
+---
+
+## Main-account Codex sync flow
+
+This flow logs the main ChatGPT account into Codex and syncs the resulting auth token to CPA. It follows the same step-based pattern as admin login but without workspace selection.
+
+<Warning>
+This flow holds the Playwright lock. No background tasks (rotate, check, etc.) can start until the flow completes or is cancelled.
+</Warning>
+
+### GET /api/main-codex/status
+
+Returns the current sync flow state.
+
+```bash
+curl http://localhost:8787/api/main-codex/status \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "in_progress": false,
+  "step": null
+}
+```
+
+<ResponseField name="in_progress" type="boolean">Whether a sync browser session is open.</ResponseField>
+<ResponseField name="step" type="string">Current waiting step: `password_required`, `code_required`, or `null`.</ResponseField>
+
+---
+
+### POST /api/main-codex/start
+
+Opens a browser and starts the Codex login sequence for the main account.
+
+```bash
+curl -X POST http://localhost:8787/api/main-codex/start \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response** — next required step
+
+```json
+{ "status": "password_required", "codex": { "in_progress": true, "step": "password_required" } }
+```
+
+Returns `409` if a Playwright task or another interactive flow is already running.
+
+---
+
+### POST /api/main-codex/password
+
+Submits the main account password. Only valid when `step` is `password_required`.
+
+**Request body**
+
+<ParamField body="password" type="string" required>
+  Main account password.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/main-codex/password \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "your-password"}'
+```
+
+---
+
+### POST /api/main-codex/code
+
+Submits the OTP. Only valid when `step` is `code_required`.
+
+**Request body**
+
+<ParamField body="code" type="string" required>
+  Six-digit OTP from your authenticator app or email.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/main-codex/code \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"code": "123456"}'
+```
+
+On success, returns:
+
+```json
+{
+  "status": "completed",
+  "message": "Main account Codex synced to CPA",
+  "codex": { "in_progress": false, "step": null }
+}
+```
+
+---
+
+### POST /api/main-codex/cancel
+
+Cancels the sync flow, closes the browser, and releases the Playwright lock.
+
+```bash
+curl -X POST http://localhost:8787/api/main-codex/cancel \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{ "message": "main-codex login cancelled", "codex": { "in_progress": false, "step": null } }
+```

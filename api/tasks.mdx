@@ -1,0 +1,233 @@
+---
+title: "Async background task endpoints for AutoTeam"
+description: "POST to task endpoints to trigger Playwright operations. Returns 202 with a task_id. Poll GET /api/tasks/{task_id} for status and result."
+---
+
+All operations that drive a browser via Playwright run asynchronously. When you POST to a task endpoint AutoTeam immediately returns `202 Accepted` with a task record, then executes the work in a background thread. Your client is responsible for polling `GET /api/tasks/{task_id}` to track progress and retrieve the final result.
+
+## Task lifecycle
+
+A task moves through the following states:
+
+| Status | Meaning |
+|---|---|
+| `pending` | Created, waiting to acquire the Playwright lock |
+| `running` | Actively executing |
+| `completed` | Finished successfully; `result` field is populated |
+| `failed` | Ended with an error; `error` field describes the failure |
+
+<Note>
+AutoTeam keeps the most recent 50 completed tasks in memory. Older tasks are pruned automatically.
+</Note>
+
+## 409 Conflict — busy
+
+Only one Playwright operation may run at a time. If you submit a task while another is already running (or while an admin-login or main-codex-sync flow is active), the API returns **409 Conflict**:
+
+```json
+{
+  "message": "A task is already running. Wait for it to complete.",
+  "running_task": {
+    "task_id": "a3f1b8c29d04",
+    "command": "rotate",
+    "started_at": 1713000000.0
+  }
+}
+```
+
+---
+
+## POST /api/tasks/rotate
+
+Runs the smart rotation command: marks exhausted accounts, removes them from the team, and adds fresh standby accounts until the target seat count is met.
+
+**Request body**
+
+<ParamField body="target" type="number" default="5">
+  Target number of active seats after rotation.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/tasks/rotate \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"target": 5}'
+```
+
+**Response** — `202 Accepted`
+
+```json
+{
+  "task_id": "a3f1b8c29d04",
+  "command": "rotate",
+  "params": {"target": 5},
+  "status": "pending",
+  "created_at": 1713000000.0,
+  "started_at": null,
+  "finished_at": null,
+  "result": null,
+  "error": null
+}
+```
+
+---
+
+## POST /api/tasks/check
+
+Checks the current Codex quota for all active accounts and marks any exhausted ones accordingly. No request body required.
+
+```bash
+curl -X POST http://localhost:8787/api/tasks/check \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response** — `202 Accepted`
+
+```json
+{
+  "task_id": "b9c2d3e4f501",
+  "command": "check",
+  "status": "pending",
+  ...
+}
+```
+
+When completed, `result` contains:
+
+```json
+{ "exhausted": ["user1@example.com", "user2@example.com"] }
+```
+
+---
+
+## POST /api/tasks/add
+
+Provisions a brand-new account: creates credentials, completes email verification, and performs Codex login. No request body required.
+
+```bash
+curl -X POST http://localhost:8787/api/tasks/add \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response** — `202 Accepted`
+
+---
+
+## POST /api/tasks/fill
+
+Adds accounts to the team until the target seat count is reached, using existing standby accounts. Does not remove any active accounts.
+
+**Request body**
+
+<ParamField body="target" type="number" default="5">
+  Target number of active seats.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/tasks/fill \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"target": 5}'
+```
+
+**Response** — `202 Accepted`
+
+---
+
+## POST /api/tasks/cleanup
+
+Removes excess team members down to `max_seats`. Useful after manual changes to the team roster.
+
+**Request body**
+
+<ParamField body="max_seats" type="number">
+  Maximum number of seats to leave active. Pass `null` to use the configured default.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/tasks/cleanup \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"max_seats": null}'
+```
+
+**Response** — `202 Accepted`
+
+---
+
+## GET /api/tasks
+
+Returns all tasks in memory, sorted from newest to oldest.
+
+```bash
+curl http://localhost:8787/api/tasks \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+[
+  {
+    "task_id": "a3f1b8c29d04",
+    "command": "rotate",
+    "params": {"target": 5},
+    "status": "completed",
+    "created_at": 1713000000.0,
+    "started_at": 1713000001.2,
+    "finished_at": 1713000045.7,
+    "result": {"...": "..."},
+    "error": null
+  }
+]
+```
+
+---
+
+## GET /api/tasks/{task_id}
+
+Returns the full detail record for a single task.
+
+```bash
+curl http://localhost:8787/api/tasks/a3f1b8c29d04 \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+Returns `404` if no task with that ID exists.
+
+<ResponseField name="task_id" type="string">12-character hex task identifier.</ResponseField>
+<ResponseField name="command" type="string">Name of the operation (e.g. `rotate`, `check`, `fill`).</ResponseField>
+<ResponseField name="params" type="object">Parameters the task was started with.</ResponseField>
+<ResponseField name="status" type="string">`pending` | `running` | `completed` | `failed`</ResponseField>
+<ResponseField name="created_at" type="number">Unix timestamp when the task was created.</ResponseField>
+<ResponseField name="started_at" type="number">Unix timestamp when execution began. `null` if still pending.</ResponseField>
+<ResponseField name="finished_at" type="number">Unix timestamp when execution ended. `null` if not yet finished.</ResponseField>
+<ResponseField name="result" type="object">Operation result on success. `null` while pending or running.</ResponseField>
+<ResponseField name="error" type="string">Error message on failure. `null` otherwise.</ResponseField>
+
+---
+
+## Full polling example
+
+```bash
+# 1. Start rotation
+TASK=$(curl -s -X POST http://localhost:8787/api/tasks/rotate \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"target": 5}')
+
+TASK_ID=$(echo $TASK | python3 -c "import sys,json; print(json.load(sys.stdin)['task_id'])")
+
+# 2. Poll until done
+while true; do
+  STATUS=$(curl -s http://localhost:8787/api/tasks/$TASK_ID \
+    -H "Authorization: Bearer YOUR_KEY")
+  STATE=$(echo $STATUS | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")
+  echo "Status: $STATE"
+  if [ "$STATE" = "completed" ] || [ "$STATE" = "failed" ]; then
+    echo "$STATUS"
+    break
+  fi
+  sleep 3
+done
+```

@@ -1,0 +1,95 @@
+---
+title: "Authenticate your ChatGPT Team admin account in AutoTeam"
+description: "Log in as ChatGPT Team admin through the web dashboard or CLI. AutoTeam saves your session to state.json for ongoing team management."
+---
+
+Before AutoTeam can manage team members or sync Codex credentials, it needs an authenticated session for your ChatGPT Team admin account. This session is used to perform workspace operations — such as inviting users and checking quotas — on behalf of your organization. Without it, most team management commands will fail.
+
+## What gets saved
+
+After a successful login, AutoTeam writes the following to `state.json` in the project root (permissions set to `0600`):
+
+| Field | Description |
+|---|---|
+| `email` | The admin account's email address |
+| `session_token` | The ChatGPT session token used for API calls |
+| `account_id` | The workspace account UUID |
+| `workspace_name` | The display name of the selected Team workspace |
+| `password` | Saved if provided (used for Codex sync flows) |
+| `updated_at` | Unix timestamp of the last update |
+
+<Note>
+  `state.json` is stored in the project root and excluded from version control. Do not commit it.
+</Note>
+
+## Login methods
+
+<Tabs>
+  <Tab title="Web dashboard">
+    Open the Settings page in the AutoTeam web dashboard after starting the server.
+
+    <Steps>
+      <Step title="Open the Settings page">
+        Navigate to the Settings section in the web dashboard sidebar.
+      </Step>
+      <Step title="Enter your admin credentials">
+        Enter the email address and password for your ChatGPT Team admin account.
+      </Step>
+      <Step title="Select your workspace">
+        If your account belongs to multiple workspaces, a workspace selection step will appear. Choose your Team workspace. AutoTeam saves the workspace name so it can be selected automatically in future flows.
+      </Step>
+      <Step title="Confirm the session was saved">
+        The Settings page will show the logged-in email and workspace name once the session is saved successfully.
+      </Step>
+    </Steps>
+  </Tab>
+  <Tab title="CLI">
+    Run the `admin-login` command from the project root:
+
+    <CodeGroup>
+      ```bash Interactive prompt
+      uv run autoteam admin-login
+      ```
+
+      ```bash Pre-fill email
+      uv run autoteam admin-login --email you@example.com
+      ```
+    </CodeGroup>
+
+    <Steps>
+      <Step title="Run the command">
+        AutoTeam opens a browser window (via Playwright) and navigates to the ChatGPT login page.
+      </Step>
+      <Step title="Complete authentication">
+        Enter your password when prompted. If your account uses email OTP, AutoTeam reads the code automatically from CloudMail if the inbox is configured.
+      </Step>
+      <Step title="Select your workspace">
+        If a workspace selection screen appears, choose your Team workspace. AutoTeam selects it automatically if `workspace_name` is already saved in `state.json`.
+      </Step>
+      <Step title="Session is saved">
+        AutoTeam writes the session token, account ID, and workspace name to `state.json` and exits.
+      </Step>
+    </Steps>
+  </Tab>
+</Tabs>
+
+## Workspace selection
+
+If your admin account has access to both a personal account and one or more Team workspaces, a workspace selection page will appear during login. AutoTeam tries to select the workspace by name (using the `workspace_name` saved in `state.json`). On a fresh install with no saved state, it selects the first non-personal workspace it finds.
+
+<Tip>
+  If AutoTeam selects the wrong workspace, clear `state.json` and log in again, then choose the correct workspace when prompted.
+</Tip>
+
+## When the admin session expires
+
+ChatGPT sessions do not have a fixed expiry but can be invalidated by password changes, security events, or long inactivity. If an admin session expires:
+
+- Team management operations will return authentication errors
+- The Codex sync flow will fail at the session validation step
+
+Re-run `uv run autoteam admin-login` (or use the web dashboard) to refresh the session. AutoTeam will overwrite the existing `state.json` with the new session data.
+
+<Warning>
+  If you change your ChatGPT account password, the saved session token is immediately invalidated. Re-authenticate before running any commands.
+</Warning>

@@ -1,0 +1,129 @@
+---
+title: "AutoTeam HTTP API: authentication and usage guide"
+description: "AutoTeam exposes a REST API on port 8787. All /api/* endpoints require a Bearer token. Async Playwright operations return a task_id for polling."
+---
+
+AutoTeam exposes a FastAPI-based HTTP server on port **8787**. Every feature available through the CLI is also reachable over HTTP, making it straightforward to integrate AutoTeam into scripts, dashboards, or external automation pipelines. Endpoints divide into two categories: those that return a result immediately, and those that start a background Playwright task and return a `task_id` you can poll for progress.
+
+## Base URL
+
+```
+http://localhost:8787
+```
+
+Interactive Swagger UI (with try-it-out support) is available at:
+
+```
+http://localhost:8787/docs
+```
+
+## Authentication
+
+AutoTeam reads the `API_KEY` value from the environment (or `.env` file). When a key is configured, every request to an `/api/*` endpoint must include it in the `Authorization` header:
+
+```bash
+Authorization: Bearer <API_KEY>
+```
+
+The key can also be passed as a query parameter `?key=<API_KEY>`, though the header form is preferred.
+
+<Note>
+Two endpoint groups are exempt from authentication and are always accessible without a key:
+
+- `GET /api/auth/check` — verifies the key and returns auth status
+- `POST /api/setup/*` — initial configuration wizard endpoints
+</Note>
+
+<Tip>
+If `API_KEY` is not set in your environment, all endpoints are open with no authentication required. Set a key before exposing AutoTeam to any network.
+</Tip>
+
+### Getting your API key
+
+Start the API server for the first time:
+
+```bash
+uv run autoteam api
+```
+
+On first launch, the setup wizard runs and generates a random key, which is written to your `.env` file. Check `.env` for the `API_KEY` value, or set your own value in `.env` before starting the server.
+
+### Auth check endpoint
+
+```bash
+curl http://localhost:8787/api/auth/check \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+Returns:
+
+```json
+{
+  "authenticated": true,
+  "auth_required": true
+}
+```
+
+## Response patterns
+
+### Immediate responses
+
+Most read endpoints and some write endpoints return results synchronously with HTTP `200`:
+
+```bash
+curl http://localhost:8787/api/status \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+### Async responses (202 + task_id)
+
+Endpoints that invoke Playwright — rotate, check, add, fill, cleanup, and single-account login — return `202 Accepted` immediately with a task record:
+
+```json
+{
+  "task_id": "a3f1b8c29d04",
+  "command": "rotate",
+  "status": "pending",
+  "created_at": 1713000000.0
+}
+```
+
+Poll `GET /api/tasks/{task_id}` until `status` is `completed` or `failed`.
+
+## Concurrency
+
+<Warning>
+Only one Playwright operation can run at a time. Submitting a second task while one is already running returns **409 Conflict** with a `running_task` object identifying what is currently executing. Wait for the running task to finish before retrying.
+</Warning>
+
+## Quick-start examples
+
+<CodeGroup>
+
+```bash Check status
+curl http://localhost:8787/api/status \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+```bash Trigger rotation
+curl -X POST http://localhost:8787/api/tasks/rotate \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"target": 5}'
+```
+
+```bash Poll task result
+curl http://localhost:8787/api/tasks/TASK_ID \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+</CodeGroup>
+
+## Endpoint groups
+
+| Group | Pages |
+|---|---|
+| Account management | [Accounts](/api/accounts) |
+| Background tasks | [Tasks](/api/tasks) |
+| Admin login & Codex sync | [Admin](/api/admin) |
+| Auto-inspection config | [Config](/api/config) |

@@ -1,0 +1,151 @@
+---
+title: "Configure the auto-inspection loop via API"
+description: "GET and PUT /api/config/auto-check to read or update AutoTeam's inspection interval, quota threshold percentage, and minimum low-account trigger count."
+---
+
+AutoTeam runs a background inspection loop that periodically checks the Codex quota of every active account. When enough accounts fall below the configured threshold the loop automatically triggers a rotation. The `/api/config/auto-check` endpoints let you read or update those parameters at runtime — no restart required.
+
+## GET /api/config/auto-check
+
+Returns the current inspection configuration.
+
+```bash
+curl http://localhost:8787/api/config/auto-check \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "interval": 300,
+  "threshold": 10,
+  "min_low": 2
+}
+```
+
+<ResponseField name="interval" type="number">
+  How often (in seconds) the inspection loop runs. Minimum effective value is 60.
+</ResponseField>
+
+<ResponseField name="threshold" type="number">
+  Quota percentage below which an account is considered "low". Range: 1–100.
+</ResponseField>
+
+<ResponseField name="min_low" type="number">
+  Minimum number of low-quota accounts that must be detected before an automatic rotation is triggered.
+</ResponseField>
+
+---
+
+## PUT /api/config/auto-check
+
+Updates the inspection configuration. Changes take effect immediately — the background thread wakes up and restarts its wait interval using the new values.
+
+**Request body**
+
+<ParamField body="interval" type="number" default="300">
+  Inspection interval in seconds. Must be at least 60. Values below 60 are clamped to 60.
+</ParamField>
+
+<ParamField body="threshold" type="number" default="10">
+  Quota percentage threshold (1–100). Accounts with quota remaining below this value are treated as low. Values are clamped to the 1–100 range.
+</ParamField>
+
+<ParamField body="min_low" type="number" default="2">
+  Minimum number of low-quota accounts required to trigger an automatic rotation. Must be at least 1.
+</ParamField>
+
+```bash
+curl -X PUT http://localhost:8787/api/config/auto-check \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "interval": 1800,
+    "threshold": 20,
+    "min_low": 1
+  }'
+```
+
+**Response** — the updated configuration
+
+```json
+{
+  "interval": 1800,
+  "threshold": 20,
+  "min_low": 1
+}
+```
+
+<Note>
+Configuration changes are in-memory only. They reset to the values from your `.env` file when AutoTeam restarts. Edit `AUTO_CHECK_INTERVAL`, `AUTO_CHECK_THRESHOLD`, and `AUTO_CHECK_MIN_LOW` in `.env` for persistent defaults.
+</Note>
+
+---
+
+## GET /api/logs
+
+Returns recent log entries collected from the AutoTeam process in memory (up to 500 entries).
+
+```bash
+curl "http://localhost:8787/api/logs?limit=50" \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Query parameters**
+
+<ParamField query="limit" type="number" default="100">
+  Maximum number of log entries to return. Applied only when `since` is not set.
+</ParamField>
+
+<ParamField query="since" type="number" default="0">
+  Unix timestamp. When greater than 0, returns all entries recorded after this time, ignoring `limit`.
+</ParamField>
+
+**Response**
+
+```json
+{
+  "logs": [
+    {
+      "time": 1713000042.5,
+      "level": "INFO",
+      "message": "[inspect] 2 accounts low on quota: user1@example.com(8%), user2@example.com(5%)"
+    },
+    {
+      "time": 1713000043.1,
+      "level": "INFO",
+      "message": "[inspect] triggering auto-rotate..."
+    }
+  ],
+  "total": 87
+}
+```
+
+<ResponseField name="logs" type="object[]">
+  Log entries matching the query, in chronological order.
+
+  <Expandable title="properties">
+    <ResponseField name="time" type="number">Unix timestamp (float) of the log entry.</ResponseField>
+    <ResponseField name="level" type="string">Log level: `DEBUG`, `INFO`, `WARNING`, `ERROR`.</ResponseField>
+    <ResponseField name="message" type="string">Formatted log message.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="total" type="number">
+  Total number of entries currently held in the in-memory buffer (up to 500).
+</ResponseField>
+
+### Polling for new logs
+
+Use the `since` parameter to efficiently fetch only new entries since your last request:
+
+```bash
+# First request — get the latest 20 entries
+curl "http://localhost:8787/api/logs?limit=20" \
+  -H "Authorization: Bearer YOUR_KEY"
+
+# Subsequent requests — pass the `time` of the last entry as `since`
+curl "http://localhost:8787/api/logs?since=1713000043.1" \
+  -H "Authorization: Bearer YOUR_KEY"
+```

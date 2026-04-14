@@ -1,0 +1,110 @@
+{
+  "projectType": "saas",
+  "projectName": "AutoTeam",
+  "projectDescription": "AutoTeam is a self-hosted tool that automates ChatGPT Team account rotation, Codex quota monitoring, and authentication sync to CLIProxyAPI.",
+  "theme": "luma",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "deployment/docker"
+            ]
+          },
+          {
+            "group": "Configuration",
+            "pages": [
+              "configuration/env-reference",
+              "configuration/admin-login",
+              "configuration/codex-sync"
+            ]
+          },
+          {
+            "group": "Core Features",
+            "pages": [
+              "features/rotation",
+              "features/quota-monitoring",
+              "features/web-panel",
+              "features/cpa-sync"
+            ]
+          },
+          {
+            "group": "Operations",
+            "pages": [
+              "operations/cli-reference",
+              "operations/troubleshooting"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview"
+            ]
+          },
+          {
+            "group": "Endpoints",
+            "pages": [
+              "api/accounts",
+              "api/tasks",
+              "api/admin",
+              "api/config"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Automated ChatGPT Team account rotation with quota threshold triggers",
+    "Codex OAuth authentication and token management",
+    "Intelligent account reuse — recycles standby accounts before creating new ones",
+    "CPA (CLIProxyAPI) authentication file sync for active accounts only",
+    "Web dashboard for real-time monitoring, task execution, and log streaming",
+    "Background auto-inspection scheduler with configurable interval and thresholds",
+    "Docker-based one-command deployment with persistent data volumes",
+    "CloudMail integration for automated temporary email and ChatGPT registration"
+  ],
+  "publicApiSurface": [
+    "GET /api/status",
+    "GET /api/accounts",
+    "GET /api/accounts/active",
+    "GET /api/accounts/standby",
+    "POST /api/tasks/rotate",
+    "POST /api/tasks/check",
+    "POST /api/tasks/fill",
+    "POST /api/tasks/cleanup",
+    "GET /api/tasks/{task_id}",
+    "POST /api/sync",
+    "GET /api/team/members",
+    "GET /api/logs",
+    "PUT /api/config/auto-check",
+    "POST /api/accounts/login",
+    "POST /api/accounts/{email}/kick",
+    "DELETE /api/accounts/{email}",
+    "POST /api/admin/login/start",
+    "POST /api/main-codex/start",
+    "autoteam rotate [N]",
+    "autoteam status",
+    "autoteam check",
+    "autoteam add",
+    "autoteam fill [N]",
+    "autoteam cleanup [N]",
+    "autoteam sync",
+    "autoteam admin-login",
+    "autoteam main-codex-sync",
+    "autoteam api"
+  ]
+}

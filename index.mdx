@@ -1,97 +1,61 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "AutoTeam: ChatGPT Team account rotation manager"
+description: "AutoTeam automates ChatGPT Team account rotation, Codex quota monitoring, and authentication sync. Self-hosted, Docker-ready, with a web dashboard and HTTP API."
 ---
 
-## Setting up
+AutoTeam is a self-hosted tool that keeps your ChatGPT Team workspace populated with accounts that have sufficient Codex quota. It monitors quota levels, rotates out exhausted accounts, recycles standby accounts when their quota recovers, and syncs authentication files to CLIProxyAPI — all automatically, on a configurable schedule.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Go from zero to your first rotation in minutes — install, configure, and run.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Docker deployment" icon="docker" href="/deployment/docker">
+    Deploy with a single `docker compose up -d` command and manage everything from the browser.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Web dashboard" icon="display" href="/features/web-panel">
+    Monitor accounts, trigger operations, and stream logs from any device.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API reference" icon="code" href="/api/overview">
+    Integrate AutoTeam into your workflow with the full HTTP API.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## How AutoTeam works
 
-Everything you need to create world-class documentation.
+AutoTeam runs a background scheduler that periodically checks the Codex quota for every active account in your ChatGPT Team workspace. When an account's quota falls below your configured threshold, AutoTeam automatically removes it from the team, promotes a standby account (if one has recovered), or creates a new account using CloudMail temporary email addresses.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+<Steps>
+  <Step title="Install and configure">
+    Clone the repo, run `bash setup.sh`, and fill in your CloudMail and CLIProxyAPI credentials. The setup wizard validates connectivity before proceeding.
+  </Step>
+  <Step title="Log in as admin">
+    Authenticate your ChatGPT Team admin account through the web dashboard or CLI. AutoTeam saves your session for ongoing operations.
+  </Step>
+  <Step title="Run your first rotation">
+    Execute `uv run autoteam rotate` or click **Smart Rotate** in the dashboard. AutoTeam syncs team membership, checks quotas, and brings your team to full capacity.
+  </Step>
+  <Step title="Let auto-inspection take over">
+    The background scheduler checks quotas every 5 minutes by default. When multiple accounts drop below threshold, rotation triggers automatically — no manual intervention needed.
+  </Step>
+</Steps>
 
-## Need inspiration?
+## Key features
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<CardGroup cols={2}>
+  <Card title="Smart rotation" icon="rotate" href="/features/rotation">
+    Recycles standby accounts before creating new ones, minimizing registration overhead.
+  </Card>
+  <Card title="Quota monitoring" icon="chart-line" href="/features/quota-monitoring">
+    Configurable threshold and interval. Monitors all active accounts continuously.
+  </Card>
+  <Card title="CPA sync" icon="cloud-arrow-up" href="/features/cpa-sync">
+    Pushes Codex auth files to CLIProxyAPI automatically after each rotation.
+  </Card>
+  <Card title="CLI commands" icon="terminal" href="/operations/cli-reference">
+    Full CLI for scripting: `rotate`, `check`, `status`, `sync`, and more.
+  </Card>
+</CardGroup>
+
+<Note>
+AutoTeam is intended for learning and research purposes. Automated multi-account management may violate OpenAI's Terms of Service. You assume all risk, including account bans and IP restrictions.
+</Note>

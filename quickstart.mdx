@@ -1,80 +1,186 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Get started with AutoTeam: install and first rotation"
+description: "Install AutoTeam on Linux, connect CloudMail and CLIProxyAPI, log in as admin, and trigger your first smart rotation in under 15 minutes."
 ---
 
-## Get started in three steps
+This guide walks you through a direct (non-Docker) installation of AutoTeam on a Linux server, from cloning the repo to running your first rotation. If you prefer containers, follow the [Docker deployment guide](/deployment/docker) instead — the setup wizard and rotation steps are identical once the container is running.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+You need the following services in place before starting:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+| Requirement | Notes |
+|-------------|-------|
+| **ChatGPT Team subscription** | You must be the workspace admin on the account you will use |
+| **CloudMail** | Self-hosted temporary-mailbox service. Deploy [cloud-mail](https://github.com/maillab/cloud-mail) on your own domain |
+| **CLIProxyAPI** | Self-hosted Codex proxy. Deploy [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) — provides the `CPA_URL` and `CPA_KEY` values |
+| **VPS / Linux server** | Ubuntu 22.04+ recommended; 2 GB RAM minimum |
+| **A domain** | Used for CloudMail temporary mailboxes and OpenAI Verified Domains |
 
-### Step 2: Deploy your changes
+<Tip>
+Use a residential IP or a clean VPS IP. Data-centre IPs are commonly flagged by OpenAI and Cloudflare during account registration.
+</Tip>
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+Before installing AutoTeam, complete these one-time setup tasks in your ChatGPT workspace:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+1. Build and verify your CloudMail instance. Note the API URL (e.g. `https://your-domain.com/api`), admin email, password, and mailbox domain.
+2. Add your domain as an OpenAI **Verified Domain** (ChatGPT → Settings → Account → Verified Domains) and enable **Automatic account creation** under Workspace → Identity & Access. This lets newly registered accounts join your Team without a manual invite.
+3. Deploy CLIProxyAPI and note the server URL and secret key.
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+## Installation and configuration
 
-### Step 3: Go live
+<Steps>
+  <Step title="Install AutoTeam">
+    Clone the repository and run the setup script. The script installs `uv`, syncs Python dependencies, downloads the Chromium browser for Playwright, and sets up pre-commit hooks.
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    ```bash
+    git clone https://github.com/cnitlrt/AutoTeam.git
+    cd AutoTeam
+    bash setup.sh
+    ```
+
+    The script also creates a `.env` file from the template if one does not already exist:
+
+    ```bash
+    # .env.example — copied to .env by setup.sh
+    CLOUDMAIL_BASE_URL=https://example.com/api
+    CLOUDMAIL_EMAIL=admin@example.com
+    CLOUDMAIL_PASSWORD=your_password
+    CLOUDMAIL_DOMAIN=@example.com
+
+    CPA_URL=http://127.0.0.1:8317
+    CPA_KEY=your_key
+
+    API_KEY=
+
+    EMAIL_POLL_INTERVAL=3
+    EMAIL_POLL_TIMEOUT=300
+
+    AUTO_CHECK_INTERVAL=300
+    AUTO_CHECK_THRESHOLD=10
+    AUTO_CHECK_MIN_LOW=2
+    ```
+  </Step>
+
+  <Step title="Configure credentials">
+    Start AutoTeam for the first time. Because no configuration exists yet, the setup wizard runs automatically and prompts for each credential in sequence.
+
+    ```bash
+    uv run autoteam api
+    ```
+
+    The wizard prompt looks like this:
+
+    ```
+    === AutoTeam 首次配置 ===
+
+      CloudMail API 地址: https://your-cloudmail.com/api
+      CloudMail 登录邮箱: admin@your-domain.com
+      CloudMail 登录密码: your_password
+      CloudMail 邮箱域名（如 @example.com）: @your-domain.com
+      CPA 管理密钥: your_cpa_key
+      API 鉴权密钥 [回车自动生成]:
+        -> 已自动生成: aBcDeFgHiJkLmNoPqRsTuVwX
+    ```
+
+    After you submit, AutoTeam verifies connectivity to both CloudMail and CLIProxyAPI and reports any failures with a specific error message. Once all checks pass, the API server starts on port `8787`.
+
+    <Note>
+    You can skip the wizard by editing `.env` directly with your values before starting. The wizard only runs when the configuration file is missing or incomplete.
+    </Note>
+  </Step>
+
+  <Step title="Log in as admin">
+    AutoTeam needs a saved session for your ChatGPT Team admin account so it can manage workspace membership. Do this once after configuration.
+
+    <Tabs>
+      <Tab title="Web dashboard">
+        1. Open `http://your-server:8787` in a browser.
+        2. Enter the API key shown (or generated) during configuration.
+        3. Navigate to the **Settings** page.
+        4. Enter your admin email address and click **Start login**.
+        5. Follow the prompts to enter your password or email verification code.
+        6. Select your Team workspace (e.g. "My Team").
+        7. The session is saved automatically to `state.json`.
+      </Tab>
+      <Tab title="CLI">
+        ```bash
+        uv run autoteam admin-login --email your-admin@example.com
+        ```
+
+        Follow the interactive prompts to enter credentials and select your workspace. The session is saved to `state.json` in the project directory.
+      </Tab>
+    </Tabs>
+  </Step>
+
+  <Step title="Run your first rotation">
+    With configuration and admin session in place, trigger the first rotation. AutoTeam will sync actual Team membership, check all active account quotas, move exhausted accounts to standby, reuse any recovered standby accounts, create new accounts if needed, and sync auth files to CLIProxyAPI.
+
+    <CodeGroup>
+
+    ```bash CLI
+    uv run autoteam rotate
+    ```
+
+    ```bash Web dashboard
+    # Open http://your-server:8787
+    # Navigate to Operations & Tasks
+    # Click "Smart Rotation"
+    ```
+
+    </CodeGroup>
+
+    To target a specific pool size — for example, keep 8 active accounts — pass the count as an argument:
+
+    ```bash
+    uv run autoteam rotate 8
+    ```
+  </Step>
+
+  <Step title="Enable auto-inspection">
+    In API mode (`uv run autoteam api`), AutoTeam runs a background scheduler that periodically checks all active account quotas. When enough accounts fall below the threshold, rotation triggers automatically.
+
+    The default settings in `.env` are:
+
+    ```bash
+    AUTO_CHECK_INTERVAL=300     # Check every 5 minutes
+    AUTO_CHECK_THRESHOLD=10     # Trigger rotation when quota < 10%
+    AUTO_CHECK_MIN_LOW=2        # Only rotate when at least 2 accounts are low
+    ```
+
+    You can adjust these values in `.env` and restart the server, or change them from the **Settings** page in the web dashboard without restarting.
+
+    Once auto-inspection is running, the full day-to-day workflow is:
+
+    ```bash
+    uv run autoteam api   # Start the server — auto-inspection runs in the background
+    ```
+  </Step>
+</Steps>
+
+## Common CLI commands
+
+After setup, you can run any operation from the command line:
+
+| Command | Description |
+|---------|-------------|
+| `uv run autoteam api` | Start the web dashboard and HTTP API on port 8787 |
+| `uv run autoteam rotate [N]` | Smart rotation; fill pool to N accounts (default: 5) |
+| `uv run autoteam status` | Print current account pool status |
+| `uv run autoteam check` | Check quotas for all active accounts |
+| `uv run autoteam add` | Manually add one new account |
+| `uv run autoteam fill [N]` | Fill pool to N without removing existing accounts |
+| `uv run autoteam cleanup [N]` | Remove excess accounts, keeping N |
+| `uv run autoteam sync` | Sync auth files to CLIProxyAPI |
+| `uv run autoteam admin-login` | Re-authenticate the admin session |
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Docker deployment" icon="docker" href="/deployment/docker">
+    Run AutoTeam as a container with a single compose command and persistent data volumes.
+  </Card>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Learn about the account state machine and the full system architecture.
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

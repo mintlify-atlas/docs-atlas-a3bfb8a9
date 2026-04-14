@@ -1,0 +1,140 @@
+---
+title: "How AutoTeam syncs Codex auth files to CLIProxyAPI"
+description: "AutoTeam automatically uploads Codex credentials for active accounts to CLIProxyAPI after each rotation and removes credentials for inactive accounts."
+---
+
+After each rotation cycle, AutoTeam uploads the Codex authentication files for every `active` account to [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (CPA) — and removes any files belonging to accounts that are no longer active. This sync step ensures that the proxy layer always reflects the exact current set of usable Codex credentials, without any manual file management. If an account is rotated out, its auth file disappears from CPA automatically; when it is rotated back in with a refreshed token, the file is re-uploaded with the latest credentials.
+
+## When sync happens
+
+Sync runs automatically at the end of every rotation cycle (`rotate`, `fill`, `add`). It also runs after a successful Codex re-login for a single account from the dashboard. You can also trigger it on demand without running a rotation.
+
+<Tabs>
+  <Tab title="Automatic">
+    CPA sync is the final step of every rotation. After AutoTeam finishes adding or removing accounts, it calls `sync_to_cpa()` unconditionally — even if no accounts changed. This guarantees that any token refresh that happened during the rotation is reflected in CPA immediately.
+  </Tab>
+  <Tab title="Manual">
+    To sync without running a rotation, use either the CLI command or the API endpoint.
+
+    <CodeGroup>
+
+    ```bash CLI
+    uv run autoteam sync
+    ```
+
+    ```bash API
+    curl -X POST http://localhost:8787/api/sync \
+      -H "Authorization: Bearer YOUR_API_KEY"
+    ```
+
+    </CodeGroup>
+
+    The CLI and API sync run synchronously and print upload/delete counts to stdout (CLI) or return them in the response body (API).
+  </Tab>
+</Tabs>
+
+## What gets synced
+
+Only accounts with status `active` are uploaded to CPA. Standby, exhausted, and pending accounts are excluded.
+
+The sync logic is:
+
+1. Collect all active accounts that have a valid local auth file.
+2. Upload each file to CPA, overwriting any existing file with the same name. This ensures tokens are always current, not just present.
+3. Fetch the current file list from CPA. For any file in CPA that belongs to a locally-managed account (matched by email) but is **not** in the current active set, delete it from CPA.
+
+<Warning>
+  The cleanup step only removes files for accounts AutoTeam knows about (i.e., accounts listed in `accounts.json`). Files uploaded manually or by other tools are not touched.
+</Warning>
+
+## Auth file naming
+
+Auth files follow a fixed naming convention compatible with CLIProxyAPI:
+
+```
+codex-{email}-{plan_type}-{hash}.json
+```
+
+For example: `codex-user@example.com-team-a1b2c3d4.json`
+
+The `hash` component is derived from the account email and ensures uniqueness when the same email is re-used across plan types.
+
+## Auth file JSON structure
+
+Each auth file is a JSON object containing the Codex OAuth credentials and metadata:
+
+```json
+{
+  "type": "codex",
+  "id_token": "eyJ...",
+  "access_token": "eyJ...",
+  "refresh_token": "rt_...",
+  "account_id": "user-abc123",
+  "email": "user@example.com",
+  "expired": "2026-04-20T10:00:00Z",
+  "last_refresh": "2026-04-10T10:00:00Z"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `type` | string | Always `"codex"`. Identifies the credential type to CLIProxyAPI. |
+| `id_token` | string | OpenAI ID token (JWT). |
+| `access_token` | string | Codex API access token. Short-lived; refreshed automatically during quota checks. |
+| `refresh_token` | string | Long-lived token used to obtain a new `access_token` without a full re-login. |
+| `account_id` | string | OpenAI user ID for this account. |
+| `email` | string | Account email address. |
+| `expired` | string | ISO 8601 timestamp when the current `access_token` expires. |
+| `last_refresh` | string | ISO 8601 timestamp of the most recent token refresh. |
+
+## CPA configuration
+
+Two environment variables configure the CPA connection:
+
+| Variable | Default | Required | Description |
+|----------|---------|----------|-------------|
+| `CPA_URL` | `http://127.0.0.1:8317` | No | Base URL of the CLIProxyAPI server. |
+| `CPA_KEY` | — | Yes | Management API key for CLIProxyAPI. |
+
+Set these in your `.env` file:
+
+```bash
+CPA_URL=http://your-cpa-host:8317
+CPA_KEY=your-management-key
+```
+
+AutoTeam verifies CPA connectivity on every startup. If `CPA_KEY` is missing or the CPA server is unreachable, the startup check will fail with a specific error message identifying which step failed.
+
+<Note>
+  If you are running AutoTeam and CLIProxyAPI on the same host, the default `CPA_URL=http://127.0.0.1:8317` works without any configuration. You only need to set `CPA_URL` if CPA is on a different host or port.
+</Note>
+
+## Troubleshooting
+
+<AccordionGroup>
+  <Accordion title="Sync fails with 'CPA connection failed'">
+    Check that `CPA_URL` points to a running CLIProxyAPI instance and that `CPA_KEY` matches the key configured in CLIProxyAPI. You can verify connectivity manually with:
+
+    ```bash
+    curl -H "Authorization: Bearer YOUR_CPA_KEY" \
+      http://your-cpa-host:8317/v0/management/auth-files
+    ```
+  </Accordion>
+  <Accordion title="Old auth files remain in CPA after rotation">
+    AutoTeam only removes files for accounts it manages (those in `accounts.json`). If you added files to CPA manually, they will not be touched. For files that should have been removed, check whether the corresponding account is truly `active` — if it is, the file will stay. Run `uv run autoteam status` to see the current state of all accounts.
+  </Accordion>
+  <Accordion title="Auth file exists locally but is not uploaded to CPA">
+    The account's `auth_file` path in `accounts.json` may be broken — for example, if you moved the project directory. AutoTeam automatically tries to repair broken paths by scanning the `auths/` directory for a matching filename. Trigger a manual sync with `uv run autoteam sync` and check the log output for `[CPA] 修复断裂` messages.
+  </Accordion>
+</AccordionGroup>
+
+## Related
+
+<CardGroup cols={2}>
+  <Card title="CLIProxyAPI" icon="arrow-up-right-from-square" href="https://github.com/router-for-me/CLIProxyAPI">
+    The proxy server that consumes the auth files AutoTeam uploads. Provides a unified Codex API endpoint backed by your rotating account pool.
+  </Card>
+  <Card title="Smart rotation" icon="arrows-rotate" href="/features/rotation">
+    Learn how rotation decides which accounts get active status and therefore which auth files end up in CPA.
+  </Card>
+</CardGroup>

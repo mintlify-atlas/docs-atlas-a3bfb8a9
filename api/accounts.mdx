@@ -1,0 +1,262 @@
+---
+title: "Account management and team member API endpoints"
+description: "REST endpoints for listing all AutoTeam accounts, querying real-time quotas, logging in single accounts, kicking and deleting accounts, and syncing to CPA."
+---
+
+The account management endpoints let you inspect the current state of every managed account, query real-time Codex quotas, trigger a Codex login for a single account, and remove accounts from the team or the local database. All endpoints below require a valid `Authorization: Bearer <API_KEY>` header unless noted otherwise.
+
+## GET /api/status
+
+Returns a summary of all accounts plus real-time quota data fetched live for every active account.
+
+```bash
+curl http://localhost:8787/api/status \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "accounts": [...],
+  "summary": {
+    "active": 3,
+    "standby": 2,
+    "exhausted": 1,
+    "pending": 0,
+    "total": 6
+  },
+  "quota_cache": {
+    "user@example.com": {
+      "primary_pct": 42,
+      "...": "..."
+    }
+  }
+}
+```
+
+<ResponseField name="accounts" type="object[]">
+  Full list of accounts with sensitive fields (password, cloudmail_account_id) removed.
+</ResponseField>
+
+<ResponseField name="summary" type="object">
+  Counts of accounts in each status bucket.
+
+  <Expandable title="properties">
+    <ResponseField name="active" type="number">Accounts currently on the team.</ResponseField>
+    <ResponseField name="standby" type="number">Accounts waiting to rotate in.</ResponseField>
+    <ResponseField name="exhausted" type="number">Accounts with depleted quota.</ResponseField>
+    <ResponseField name="pending" type="number">Accounts not yet fully configured.</ResponseField>
+    <ResponseField name="total" type="number">Total accounts in the database.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="quota_cache" type="object">
+  Map of email → live quota data for active accounts. Only present for accounts with a valid auth file.
+</ResponseField>
+
+---
+
+## GET /api/accounts
+
+Returns every account in the local database.
+
+```bash
+curl http://localhost:8787/api/accounts \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+Returns an array of account objects. Sensitive fields are stripped.
+
+---
+
+## GET /api/accounts/active
+
+Returns only accounts with `status: "active"`.
+
+```bash
+curl http://localhost:8787/api/accounts/active \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+---
+
+## GET /api/accounts/standby
+
+Returns only accounts with `status: "standby"`.
+
+```bash
+curl http://localhost:8787/api/accounts/standby \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+---
+
+## POST /api/accounts/login
+
+Triggers a Codex browser login for a single account. This is an async operation — the endpoint returns `202 Accepted` with a `task_id` immediately. On success the account is updated with a fresh auth file and synced to CPA.
+
+**Request body**
+
+<ParamField body="email" type="string" required>
+  The email address of the account to log in.
+</ParamField>
+
+```bash
+curl -X POST http://localhost:8787/api/accounts/login \
+  -H "Authorization: Bearer YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"email": "user@example.com"}'
+```
+
+**Response** — `202 Accepted`
+
+```json
+{
+  "task_id": "a3f1b8c29d04",
+  "command": "login:user@example.com",
+  "status": "pending",
+  "created_at": 1713000000.0
+}
+```
+
+Poll `GET /api/tasks/{task_id}` for the result. Returns `404` if the email is not in the database.
+
+---
+
+## POST /api/accounts/{email}/kick
+
+Removes an active account from the ChatGPT Team. The account status changes to `standby` in the local database. Requires the Playwright lock.
+
+```bash
+curl -X POST http://localhost:8787/api/accounts/user@example.com/kick \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "message": "user@example.com removed from team",
+  "email": "user@example.com",
+  "status": "standby"
+}
+```
+
+Returns `404` if the account is not found, `400` if the account is not currently active, and `409` if a Playwright task is already running.
+
+---
+
+## DELETE /api/accounts/{email}
+
+Permanently deletes an account from the local database and removes all associated resources. Requires the Playwright lock.
+
+```bash
+curl -X DELETE http://localhost:8787/api/accounts/user@example.com \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "message": "account deleted",
+  "deleted_email": "user@example.com",
+  "cleanup": { "...": "..." }
+}
+```
+
+Returns `404` if the account is not found, `409` if a task is running.
+
+---
+
+## GET /api/team/members
+
+Fetches all current members of the ChatGPT Team — including externally-added members and pending invites — by querying the ChatGPT API directly. Requires admin login to have been completed first.
+
+```bash
+curl http://localhost:8787/api/team/members \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "members": [
+    {
+      "email": "user@example.com",
+      "role": "member",
+      "user_id": "user_abc123",
+      "is_local": true,
+      "type": "member"
+    }
+  ],
+  "total": 4,
+  "invites": 1
+}
+```
+
+<ResponseField name="members" type="object[]">
+  Combined list of confirmed members and pending invites.
+
+  <Expandable title="properties">
+    <ResponseField name="email" type="string">Account email address.</ResponseField>
+    <ResponseField name="role" type="string">Team role (e.g. `member`, `owner`).</ResponseField>
+    <ResponseField name="user_id" type="string">ChatGPT user or invite ID.</ResponseField>
+    <ResponseField name="is_local" type="boolean">Whether this email exists in the local AutoTeam database.</ResponseField>
+    <ResponseField name="type" type="string">`member` or `invite`.</ResponseField>
+  </Expandable>
+</ResponseField>
+
+Returns `400` if admin login has not been completed. Returns `409` if a Playwright task is running.
+
+---
+
+## POST /api/sync
+
+Pushes all local auth files to CLIProxyAPI (CPA).
+
+```bash
+curl -X POST http://localhost:8787/api/sync \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{ "message": "sync complete" }
+```
+
+---
+
+## POST /api/sync/accounts
+
+Scans the `auths/` directory and syncs discovered accounts into the local `accounts.json` database.
+
+```bash
+curl -X POST http://localhost:8787/api/sync/accounts \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+**Response**
+
+```json
+{
+  "message": "sync complete, 6 accounts total",
+  "total": 6
+}
+```
+
+---
+
+## GET /api/cpa/files
+
+Lists the auth files currently stored in CPA.
+
+```bash
+curl http://localhost:8787/api/cpa/files \
+  -H "Authorization: Bearer YOUR_KEY"
+```
+
+Returns the raw response from the CPA service.

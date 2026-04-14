@@ -1,0 +1,68 @@
+---
+title: "AutoTeam: self-hosted ChatGPT Team account rotation"
+description: "AutoTeam automates ChatGPT Team account rotation and Codex quota monitoring. Self-hosted with a web dashboard, CLI, HTTP API, and Docker support."
+---
+
+AutoTeam is a self-hosted tool that manages a pool of ChatGPT Team accounts, automatically rotating them as Codex quotas run low. Instead of manually tracking which accounts are still usable, AutoTeam monitors quota levels in the background, removes exhausted accounts from your Team workspace, recycles recovered ones, and creates new accounts when needed — then syncs the latest Codex authentication files to your [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) instance so your proxy always has valid credentials.
+
+## Key features
+
+<CardGroup cols={2}>
+  <Card title="Automatic account rotation" icon="rotate">
+    Detects accounts below your quota threshold and replaces them. Reuses recovered standby accounts before creating new ones.
+  </Card>
+  <Card title="Web dashboard" icon="display">
+    Manage accounts, trigger operations, and view real-time logs from a mobile-friendly Vue 3 interface at `http://localhost:8787`.
+  </Card>
+  <Card title="Auto-inspection" icon="clock">
+    Background scheduler checks quotas every 5 minutes (configurable) and triggers rotation automatically when enough accounts are low.
+  </Card>
+  <Card title="CLIProxyAPI sync" icon="cloud-arrow-up">
+    Pushes Codex auth files for all active accounts to your CPA instance so your proxy stays current without manual intervention.
+  </Card>
+  <Card title="HTTP API" icon="code">
+    Full REST API with bearer-token auth. Integrate rotation and status checks into your own pipelines or monitoring systems.
+  </Card>
+  <Card title="Docker support" icon="docker">
+    Single `docker compose up -d` deployment with volume-backed data persistence. Configure via `.env` or the in-browser wizard.
+  </Card>
+</CardGroup>
+
+## Account state machine
+
+Each account in the pool moves through four states as AutoTeam manages it:
+
+| State | Meaning |
+|-------|---------|
+| `active` | In the Team workspace; quota is above the threshold |
+| `exhausted` | In the Team workspace; quota has dropped below the threshold, pending removal |
+| `standby` | Removed from the Team; waiting for quota to recover before reuse |
+| `pending` | Created but registration not yet complete |
+
+The rotation cycle syncs the Team's real membership, checks every active account's quota, moves exhausted ones to standby, verifies and re-adds any standby accounts whose quota has recovered, creates fresh accounts when none are available, and finally syncs auth files to CPA.
+
+## Architecture
+
+AutoTeam is a Python application built on four main layers:
+
+- **Python 3.10+ / uv** — backend runtime and package management
+- **Playwright (Chromium)** — browser automation for ChatGPT registration, Codex OAuth, and quota inspection via the ChatGPT internal API
+- **FastAPI** — HTTP API server that exposes all rotation operations as REST endpoints and serves the compiled frontend
+- **Vue 3 + Vite + Tailwind CSS** — web dashboard compiled to static files and embedded in the Python package
+
+On Linux the browser runs inside an Xvfb virtual display, so no physical screen or GUI environment is needed.
+
+<Warning>
+AutoTeam automates ChatGPT account management in ways that may violate OpenAI's Terms of Service, including automated account creation and multi-account operation. Use is entirely at your own risk. Consequences may include account bans, IP blocks, and loss of access. The authors accept no liability for any damages caused by use of this tool.
+</Warning>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Install AutoTeam and run your first rotation in under 15 minutes.
+  </Card>
+  <Card title="Deploy with Docker" icon="docker" href="/deployment/docker">
+    Run AutoTeam as a container with persistent data and the web UI.
+  </Card>
+</CardGroup>
